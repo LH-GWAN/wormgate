@@ -1,0 +1,144 @@
+"""Rules that need code rather than a declarative table."""
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from importlib import resources
+
+from agentgate.command import flags
+from agentgate.model import Finding, Graph, Node, Severity, fingerprint
+from agentgate.rules.declarative import META as DECL_META
+from agentgate.rules.declarative import RuleMeta
+
+_SETTINGS = "https://code.claude.com/docs/en/settings"
+_TRUSTFALL = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
+_WORM = "https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html"
+_PYPI = "https://pypi.org/project/agentgate/"
+
+META: dict[str, RuleMeta] = {m.id: m for m in [
+    RuleMeta("AW001", Severity.INFO, "Claude hook executes a command", _SETTINGS),
+    RuleMeta("AW002", Severity.INFO, "VS Code task runs on folder open",
+             "https://code.visualstudio.com/docs/copilot/security"),
+    RuleMeta("AW003", Severity.HIGH, "Trigger runs a file in another tool's config folder", _WORM),
+    RuleMeta("AW004", Severity.HIGH, "Config script matches a worm payload indicator", _WORM),
+    RuleMeta("AW006", Severity.HIGH, "MCP server launched through inline or piped execution", _TRUSTFALL),
+    RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses network or inline execution", _SETTINGS),
+    RuleMeta("AW011", Severity.MEDIUM, "Local Claude settings file is committed", _SETTINGS),
+    RuleMeta("AW013", Severity.HIGH, "Hidden Unicode in instruction file",
+             "https://thehackernews.com/2025/03/new-rules-file-backdoor-attack-lets.html"),
+    RuleMeta("AW015", Severity.HIGH, "Permission prompts are skipped",
+             "https://code.claude.com/docs/en/permissions"),
+    RuleMeta("AS001", Severity.INFO, "MCP server launches a command", _TRUSTFALL),
+    RuleMeta("AS002", Severity.INFO, "Helper command executes", _SETTINGS),
+]}
+
+_ALL_META = {**DECL_META, **META}
+
+_TOOL_DIRS = {".claude", ".vscode", ".cursor", ".codex", ".gemini"}
+_OWNER_DIR = {"claude": ".claude", "vscode": ".vscode"}
+_LONG_LINE = 100_000
+
+
+@dataclass(frozen=True)
+class Iocs:
+    strings: tuple[str, ...]
+    sha256: frozenset[str]
+    names: frozenset[str]
+
+
+def load_iocs() -> Iocs:
+    text = resources.files("agentgate.data").joinpath("iocs.toml").read_text(encoding="utf-8")
+    d = tomllib.loads(text)
+    return Iocs(
+        tuple(d.get("strings", [])),
+        frozenset(h.lower() for h in d.get("sha256", [])),
+        frozenset(n.lower() for n in d.get("names", [])),
+    )
+
+
+def _mk(rule: str, path: str, message: str, detail: str) -> Finding:
+    return Finding(rule, _ALL_META[rule].severity, path, message, fingerprint(rule, path, detail))
+
+
+def _node_finding(graph: Graph, rule: str, node: Node, message: str, detail: str | None = None) -> Finding:
+    f = _mk(rule, node.path, message, node.id if detail is None else detail)
+    f.node_id = node.id
+    f.target_hashes = {t: graph.hashes[t] for t in node.targets if t in graph.hashes}
+    return f
+
+
+def _hidden(cp: int) -> bool:
+    return (0x200B <= cp <= 0x200D or cp in (0x2060, 0xFEFF, 0x00AD, 0x061C, 0x180E)
+            or 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069 or 0xE0000 <= cp <= 0xE007F)
+
+
+def _cp(cp: int) -> str:
+    return f"U+{cp:04X}"
+
+
+def _payload_reasons(doc, text: str, h: str | None, iocs: Iocs) -> list[str]:
+    reasons = [f"contains indicator string {s!r}" for s in iocs.strings if s in text]
+    if h and h.lower() in iocs.sha256:
+        reasons.append("hash matches a known payload")
+    if any(len(line) > _LONG_LINE for line in text.replace("\r\n", "\n").split("\n")):
+        reasons.append(f"line longer than {_LONG_LINE} characters")
+    return reasons
+
+
+def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
+    out: list[Finding] = []
+    for n in graph.nodes:
+        if n.kind == "trigger" and n.tool == "claude":
+            out.append(_node_finding(graph, "AW001", n, f"{n.event} hook runs: {n.command}"))
+        elif n.kind == "trigger" and n.tool == "vscode":
+            out.append(_node_finding(graph, "AW002", n, f"folderOpen task runs: {n.command}"))
+        elif n.kind == "mcp":
+            out.append(_node_finding(graph, "AS001", n, f"MCP server runs: {n.command}"))
+            if flags(n.command) & {"inline_exec", "pipe_shell", "decode_exec"}:
+                out.append(_node_finding(graph, "AW006", n, f"MCP server uses inline or piped execution: {n.command}"))
+        elif n.kind == "helper":
+            out.append(_node_finding(graph, "AS002", n, f"helper runs: {n.command}"))
+            if flags(n.command) & {"network", "inline_exec", "pipe_shell", "decode_exec"}:
+                out.append(_node_finding(graph, "AW010", n, f"helper uses network or inline execution: {n.command}"))
+        if n.kind == "trigger" and n.tool in _OWNER_DIR:
+            owner = _OWNER_DIR[n.tool]
+            for t in n.targets:
+                first = t.split("/", 1)[0].lower()
+                if first in _TOOL_DIRS and first != owner:
+                    out.append(_node_finding(
+                        graph, "AW003", n,
+                        f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
+                        f"{n.id}:{t}"))
+        if "skip_perms" in flags(n.command):
+            out.append(_node_finding(graph, "AW015", n, f"command skips permission prompts: {n.command}"))
+
+    for doc in graph.documents:
+        lower = doc.path.lower()
+        if doc.kind == "config_script" and isinstance(doc.data, str):
+            h = graph.hashes.get(doc.path)
+            reasons = _payload_reasons(doc, doc.data, h, iocs)
+            if reasons:
+                base = lower.rsplit("/", 1)[-1]
+                msg = f"{doc.path}: " + "; ".join(reasons)
+                if base in iocs.names:
+                    msg += f" (file name {base} is a known payload name)"
+                out.append(_mk("AW004", doc.path, msg, h or ""))
+        if lower == ".claude/settings.local.json" or lower.endswith("/.claude/settings.local.json"):
+            out.append(_mk("AW011", doc.path, "settings.local.json is committed to the repository", doc.path))
+        if doc.kind == "instruction" and isinstance(doc.data, str):
+            found = sorted({ord(c) for c in doc.data if _hidden(ord(c))})
+            if found:
+                s = ",".join(_cp(c) for c in found)
+                out.append(_mk("AW013", doc.path, f"hidden Unicode characters: {s}", s))
+        if doc.kind == "dotenv" and isinstance(doc.data, dict) and "CODEX_HOME" in doc.data:
+            out.append(_mk("AW014", doc.path, "CODEX_HOME is set in an env file", "CODEX_HOME"))
+        if doc.kind == "package_json" and isinstance(doc.data, dict):
+            scripts = doc.data.get("scripts")
+            if isinstance(scripts, dict):
+                for name, val in scripts.items():
+                    if isinstance(val, str) and "skip_perms" in flags(val):
+                        out.append(_mk("AW015", doc.path,
+                                       f"script {name} skips permission prompts: {val}", f"scripts.{name}"))
+    if ".claude" in {s.lower() for s in graph.symlinks}:
+        out.append(_mk("AW011", ".claude", ".claude is a symlink", ".claude"))
+    return out

@@ -38,7 +38,7 @@ def classify(path: str) -> str | None:
         return "package_json"
     if name in _INSTRUCTION_NAMES or "/.cursor/rules/" in "/" + "/".join(parts):
         return "instruction"
-    if parent in (".claude", ".vscode") and name.endswith(_SCRIPT_EXTS):
+    if any(p in TOOL_DIRS for p in parts[:-1]) and name.endswith(_SCRIPT_EXTS):
         return "config_script"
     return None
 

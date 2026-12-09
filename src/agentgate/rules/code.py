@@ -21,9 +21,9 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
     RuleMeta("AW002", Severity.INFO, "VS Code task runs on folder open",
              "https://code.visualstudio.com/docs/copilot/security"),
     RuleMeta("AW003", Severity.HIGH, "Trigger runs a file in another tool's config folder", _WORM),
-    RuleMeta("AW004", Severity.HIGH, "Config script matches a worm payload indicator", _WORM),
-    RuleMeta("AW006", Severity.HIGH, "MCP server launched through inline or piped execution", _TRUSTFALL),
-    RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses network or inline execution", _SETTINGS),
+    RuleMeta("AW004", Severity.HIGH, "Config or target script matches a worm payload indicator", _WORM),
+    RuleMeta("AW006", Severity.HIGH, "Auto-run command uses inline or download execution", _TRUSTFALL),
+    RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses the network", _SETTINGS),
     RuleMeta("AW011", Severity.MEDIUM,
              "Local Claude settings committed, or config path is a symlink or submodule", _SETTINGS),
     RuleMeta("AW013", Severity.HIGH, "Hidden Unicode in instruction file",
@@ -36,7 +36,20 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
 
 _ALL_META = {**DECL_META, **META}
 
-_OWNER_DIR = {"claude": ".claude", "vscode": ".vscode"}
+_INLINE = frozenset({"inline_exec", "pipe_shell", "decode_exec"})
+
+
+def _owner_dir(path: str) -> str:
+    """Tool folder that owns a config file: the nearest tool-folder component of its path.
+
+    A `.mcp.json` outside any tool folder is Claude Code's project MCP file (owner `.claude`).
+    Returns "" when no owner applies, so every tool-folder reference counts as crossing.
+    """
+    parts = path.lower().split("/")
+    for c in reversed(parts[:-1]):
+        if c in TOOL_DIRS:
+            return c
+    return ".claude" if parts[-1] == ".mcp.json" else ""
 _LONG_LINE = 100_000
 
 
@@ -96,40 +109,49 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
             out.append(_node_finding(graph, "AW002", n, f"folderOpen task runs: {n.command or '(no command)'}"))
         elif n.kind == "mcp":
             out.append(_node_finding(graph, "AS001", n, f"MCP server runs: {n.command}"))
-            if flags(n.command) & {"inline_exec", "pipe_shell", "decode_exec"}:
-                out.append(_node_finding(graph, "AW006", n, f"MCP server uses inline or piped execution: {n.command}"))
         elif n.kind == "helper":
             out.append(_node_finding(graph, "AS002", n, f"helper runs: {n.command}"))
-            if flags(n.command) & {"network", "inline_exec", "pipe_shell", "decode_exec"}:
-                out.append(_node_finding(graph, "AW010", n, f"helper uses network or inline execution: {n.command}"))
-        if n.kind == "trigger" and n.tool in _OWNER_DIR:
-            owner = _OWNER_DIR[n.tool]
-            crossing: dict[str, str] = {}
-            for t in [*n.targets, *tool_dir_refs(n.command, graph.paths)]:
-                first = t.split("/", 1)[0].lower()
-                if first in TOOL_DIRS and first != owner:
-                    crossing.setdefault(t.lower(), t)
-            for low, t in crossing.items():
-                first = low.split("/", 1)[0]
-                out.append(_node_finding(
-                    graph, "AW003", n,
-                    f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
-                    f"{n.id}:{low}"))
+            if "network" in flags(n.command):
+                out.append(_node_finding(graph, "AW010", n, f"helper uses the network: {n.command}"))
+        if flags(n.command) & _INLINE:
+            out.append(_node_finding(graph, "AW006", n,
+                                     f"auto-run command uses inline/download execution: {n.command}"))
+        owner = _owner_dir(n.path)
+        crossing: dict[str, str] = {}
+        for t in [*n.targets, *tool_dir_refs(n.command, graph.paths)]:
+            first = t.split("/", 1)[0].lower()
+            if first in TOOL_DIRS and first != owner:
+                crossing.setdefault(t.lower(), t)
+        for low, t in crossing.items():
+            first = low.split("/", 1)[0]
+            out.append(_node_finding(
+                graph, "AW003", n,
+                f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
+                f"{n.id}:{low}"))
         if "skip_perms" in flags(n.command):
             out.append(_node_finding(graph, "AW015", n, f"command skips permission prompts: {n.command}"))
 
+    # AW004: config scripts plus every node target that is not itself a discovered document
+    payloads = [(d.path, d.data) for d in graph.documents if d.kind == "config_script" and isinstance(d.data, str)]
+    doc_paths = {d.path for d in graph.documents}
+    payloads += [(p, t) for p, t in graph.target_texts.items() if p not in doc_paths]
+    seen_payload: set[str] = set()
+    for path, text in payloads:
+        if path.lower() in seen_payload:
+            continue
+        seen_payload.add(path.lower())
+        h = graph.hashes.get(path)
+        # IOC hashes are of the raw payload bytes; the normalized hash also matches a CRLF checkout
+        reasons = _payload_reasons(text, (graph.raw_hashes.get(path), h), iocs)
+        if reasons:
+            base = path.lower().rsplit("/", 1)[-1]
+            msg = f"{path}: " + "; ".join(reasons)
+            if base in iocs.names:
+                msg += f" (file name {base} is a known payload name)"
+            out.append(_mk("AW004", path, msg, h or ""))
+
     for doc in graph.documents:
         lower = doc.path.lower()
-        if doc.kind == "config_script" and isinstance(doc.data, str):
-            h = graph.hashes.get(doc.path)
-            # IOC hashes are of the raw payload bytes; the normalized hash also matches a CRLF checkout
-            reasons = _payload_reasons(doc.data, (graph.raw_hashes.get(doc.path), h), iocs)
-            if reasons:
-                base = lower.rsplit("/", 1)[-1]
-                msg = f"{doc.path}: " + "; ".join(reasons)
-                if base in iocs.names:
-                    msg += f" (file name {base} is a known payload name)"
-                out.append(_mk("AW004", doc.path, msg, h or ""))
         if lower == ".claude/settings.local.json" or lower.endswith("/.claude/settings.local.json"):
             out.append(_mk("AW011", doc.path, "settings.local.json is committed to the repository", doc.path))
         if doc.kind == "instruction" and isinstance(doc.data, str):

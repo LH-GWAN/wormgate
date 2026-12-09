@@ -66,6 +66,9 @@ def _claude_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
                     c = h.get("command")
                     if isinstance(c, str) and c:
                         out.append((Node("trigger", "claude", path, f"hooks.{event}[{i}].hooks[{j}]", c, event), ""))
+    sl = data.get("statusLine")
+    if isinstance(sl, dict) and isinstance(sl.get("command"), str) and sl["command"]:
+        out.append((Node("trigger", "claude", path, "statusLine", sl["command"], "statusLine"), ""))
     for key in _CLAUDE_HELPERS:
         v = data.get(key)
         if isinstance(v, str) and v:
@@ -245,6 +248,7 @@ def build_graph(source: FileSource) -> Graph:
     nodes: list[Node] = []
     hashes: dict[str, str] = {}
     raw_hashes: dict[str, str] = {}
+    target_texts: dict[str, str] = {}
     symlinks: set[str] = set()
     gitlinks: set[str] = set()
     # any symlink or submodule at or under a tool config folder (any case) is reported, never followed
@@ -319,5 +323,7 @@ def build_graph(source: FileSource) -> Graph:
                 continue
             hashes[t] = _sha(raw)
             raw_hashes[t] = _raw_sha(raw)
+            target_texts[t] = raw.decode("utf-8", errors="replace")  # payload scan only
 
-    return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes)
+    return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes,
+                 target_texts)

@@ -84,3 +84,5 @@ class Graph:
     gitlinks: set[str] = field(default_factory=set)
     # sha256 of the raw bytes (hashes above are of CRLF-normalized content); IOC matching only
     raw_hashes: dict[str, str] = field(default_factory=dict)
+    # node target files that are not discovered documents: path -> text (UTF-8, errors replaced)
+    target_texts: dict[str, str] = field(default_factory=dict)

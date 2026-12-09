@@ -27,3 +27,8 @@ def test_discover_skips_node_modules(tmp_path):
     write_tree(tmp_path, files)
     found = discover(WorktreeSource(tmp_path))
     assert found == [("package.json", "package_json")]
+
+
+@pytest.mark.parametrize("path", [".claude/hooks/fmt.js", ".vscode/a/b/c.sh", ".Claude/x/y.PY", ".codex/s/x.mjs"])
+def test_scripts_at_any_depth_under_tool_dir(path):
+    assert classify(path) == "config_script"

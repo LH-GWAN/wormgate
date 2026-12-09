@@ -1,15 +1,17 @@
 """Load discovered documents and build the execution-surface graph."""
 from __future__ import annotations
 
+import bisect
 import hashlib
 from dataclasses import replace
 import posixpath
+import re
 import shlex
 
 from .command import join_command, repo_refs
-from .discover import discover, in_tool_dir
+from .discover import classify, discover, in_tool_dir
 from .git import GitError
-from .model import Document, Finding, Graph, Node, Severity, fingerprint
+from .model import Document, Finding, Graph, Link, Node, Severity, fingerprint
 from .parsers import (
     CONFIG_LIMIT,
     MAX_FILES,
@@ -25,6 +27,8 @@ from .sources import FileSource
 _JSON_KINDS = {"claude_settings", "vscode_tasks", "vscode_settings", "mcp_json", "vscode_mcp", "package_json"}
 _CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 _OS_BLOCKS = ("windows", "osx", "linux")
+# a resolved symlink of these kinds is AW011 MEDIUM unless it is in a tool folder or a node target
+_MEDIUM_LINK_KINDS = frozenset({"instruction", "package_json"})
 
 
 def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> Finding:
@@ -237,17 +241,22 @@ def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object
     return [n for n, _ in found]
 
 
+def _link_target(link: str, text: str | None) -> str | None:
+    """Repo-relative path a symlink points to (one hop, normalized), or None if it leaves the repo."""
+    if not text or "\0" in text or text.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", text):
+        return None
+    r = posixpath.normpath(posixpath.join(posixpath.dirname(link), text))
+    if r == ".." or r.startswith(("../", "/")):
+        return None
+    return r
+
+
 def build_graph(source: FileSource) -> Graph:
     all_paths = list(source.paths())
     paths = {p.lower(): p for p in all_paths}
     discovered = sorted(discover(source))
+    kinds = dict(discovered)
     findings: list[Finding] = []
-    if len(discovered) > MAX_FILES:
-        findings.append(_finding(
-            "AG-LIMIT", Severity.HIGH, ".",
-            f"too many candidate files ({len(discovered)} > {MAX_FILES}); only the first {MAX_FILES} were analysed",
-            "limit"))
-        discovered = discovered[:MAX_FILES]
 
     documents: list[Document] = []
     nodes: list[Node] = []
@@ -256,8 +265,9 @@ def build_graph(source: FileSource) -> Graph:
     target_texts: dict[str, str] = {}
     symlinks: set[str] = set()
     gitlinks: set[str] = set()
-    # any symlink or submodule at or under a tool config folder (any case) is reported, never followed
+    # any symlink or submodule at or under a tool config folder (any case) is reported
     is_gitlink = getattr(source, "is_gitlink", None)
+    readlink = getattr(source, "readlink", None)
     for p in all_paths:
         if not in_tool_dir(p):
             continue
@@ -265,13 +275,69 @@ def build_graph(source: FileSource) -> Graph:
             symlinks.add(p)
         elif is_gitlink is not None and is_gitlink(p):
             gitlinks.add(p)
+    symlinks.update(p for p, _ in discovered if source.is_symlink(p))
 
-    for path, kind in discovered:
-        if source.is_symlink(path):
-            symlinks.add(path)
+    def plain(p: str) -> bool:
+        return not source.is_symlink(p) and not (is_gitlink is not None and is_gitlink(p))
+
+    def link_text(p: str) -> str | None:
+        return readlink(p) if readlink is not None else None
+
+    # one-hop in-repo resolution: a file link is read in place of the link, a directory link maps
+    # the config files under its target to virtual paths below the link; nested links are never followed
+    by_lower = sorted((p.lower(), p) for p in all_paths)
+    lowers = [lp for lp, _ in by_lower]
+    links: dict[str, Link] = {}
+    owner: dict[str, str] = {}  # document path read through a link -> that link
+    items: list[tuple[str, str, str | None]] = []  # (document path, kind, path to read; None: skip)
+    for link in sorted(symlinks):
+        info = links[link] = Link(link_text(link), Severity.HIGH)
+        r = _link_target(link, info.text)
+        if r is None:
+            continue
+        real = paths.get(r.lower())
+        if real is not None:
+            if plain(real):
+                info.resolved = real
+                if link in kinds:
+                    owner[link] = link
+                    items.append((link, kinds[link], real))
+            continue
+        prefix = "" if r == "." else r.lower() + "/"
+        start = bisect.bisect_left(lowers, prefix)
+        under = []
+        for lp, p in by_lower[start:]:
+            if not lp.startswith(prefix):
+                break
+            under.append(p)
+        if not under:
+            continue
+        info.resolved = under[0][:len(prefix) - 1] if prefix else "."
+        for p in under:
+            if len(items) > MAX_FILES:  # the cap below reports AG-LIMIT; stop mapping early
+                break
+            if not plain(p):
+                continue
+            virtual = f"{link}/{p[len(prefix):]}"
+            k = classify(virtual)
+            if k:
+                owner[virtual] = link
+                items.append((virtual, k, p))
+    items += [(p, k, None if p in symlinks else p) for p, k in discovered if p not in owner]
+    items.sort()
+    if len(items) > MAX_FILES:
+        findings.append(_finding(
+            "AG-LIMIT", Severity.HIGH, ".",
+            f"too many candidate files ({len(items)} > {MAX_FILES}); only the first {MAX_FILES} were analysed",
+            "limit"))
+        items = items[:MAX_FILES]
+
+    resolved_hashes: dict[str, str] = {}
+    for path, kind, real in items:
+        if real is None:
             continue
         try:
-            raw = source.read(path)
+            raw = source.read(real)
         except (OSError, GitError) as e:
             findings.append(_finding("AG-PARSE", Severity.HIGH, path, f"cannot read file: {e}", "read"))
             continue
@@ -282,6 +348,9 @@ def build_graph(source: FileSource) -> Graph:
             continue
         hashes[path] = _sha(raw)
         raw_hashes[path] = _raw_sha(raw)
+        if path in owner:
+            resolved_hashes[real] = hashes[path]
+            links[owner[path]].target_hashes[real] = hashes[path]
         try:
             text = decode(raw)
             dups: list[str] = []
@@ -316,6 +385,7 @@ def build_graph(source: FileSource) -> Graph:
             seen.add(t)
             if source.is_symlink(t):
                 symlinks.add(t)
+                links[t] = Link(link_text(t), Severity.HIGH)  # node targets are never followed
                 continue
             try:
                 raw = source.read(t)
@@ -330,5 +400,14 @@ def build_graph(source: FileSource) -> Graph:
             raw_hashes[t] = _raw_sha(raw)
             target_texts[t] = raw.decode("utf-8", errors="replace")  # payload scan only
 
+    # a file read through a link is also known under its real path (baseline target_hashes pin it)
+    for real, h in resolved_hashes.items():
+        hashes.setdefault(real, h)
+    targeted = {t.lower() for n in final for t in n.targets}
+    for link, info in links.items():
+        if (kinds.get(link) in _MEDIUM_LINK_KINDS and info.target_hashes and not in_tool_dir(link)
+                and link.lower() not in targeted):
+            info.severity = Severity.MEDIUM
+
     return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes,
-                 target_texts)
+                 target_texts, links)

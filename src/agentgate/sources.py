@@ -13,6 +13,8 @@ class FileSource(Protocol):
     def paths(self) -> list[str]: ...
     def read(self, path: str) -> bytes: ...
     def is_symlink(self, path: str) -> bool: ...
+    # optional (looked up with getattr): link text of a symlink, None if not a symlink
+    # def readlink(self, path: str) -> str | None: ...
 
 
 _PRUNE = {"node_modules", ".git"}
@@ -60,9 +62,27 @@ class WorktreeSource:
         p = self._abs(path)
         return os.path.isdir(p) and not os.path.islink(p)
 
+    def readlink(self, path: str) -> str | None:
+        p = self._abs(path)
+        if not os.path.islink(p):
+            return None
+        try:
+            text = os.readlink(p)
+        except OSError:
+            return None
+        # Windows stores the separators of a link it created as backslashes; git stores "/"
+        if os.sep != "/":
+            text = text.replace(os.sep, "/")
+        return text
+
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):
             return b""
+        # never read through a symlinked parent directory (it may point outside the repository)
+        parts = path.split("/")
+        for i in range(1, len(parts)):
+            if os.path.islink(os.path.join(str(self.root), *parts[:i])):
+                raise OSError(f"{'/'.join(parts[:i])} is a symlink; not following it")
         with open(self._abs(path), "rb") as fh:
             return fh.read()
 
@@ -94,10 +114,22 @@ class _GitTreeSource:
     def is_gitlink(self, path: str) -> bool:
         return self._mode_map().get(path) == "160000"
 
+    def _show(self, path: str) -> bytes:
+        return git(self.repo, "show", "--no-textconv", "--end-of-options", self._show_spec(path))
+
+    def readlink(self, path: str) -> str | None:
+        """Link text of a mode-120000 entry: the blob content."""
+        if not self.is_symlink(path):
+            return None
+        try:
+            return _text(self._show(path))
+        except GitError:
+            return None
+
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):
             return b""
-        return git(self.repo, "show", "--no-textconv", "--end-of-options", self._show_spec(path))
+        return self._show(path)
 
 
 class GitRefSource(_GitTreeSource):

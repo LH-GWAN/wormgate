@@ -119,7 +119,8 @@ The hook runs `agentgate diff --base HEAD --index` and checks only the staged ch
 
 - It never executes code from the scanned repository, and never runs the commands it finds in config files.
 - It makes no network requests.
-- It does not follow symlinks. A symlink or submodule in a tool config folder, or a symlinked config file or hook target, is reported as `AW011` HIGH.
+- It follows a symlink at most one hop, and only to a file or folder inside the repository: a symlinked config file is scanned with its target's content, as if the content lived at the link, and a symlinked tool folder is scanned through its target folder. A symlink or submodule in a tool config folder, a symlinked config file, or a symlinked hook target is reported as `AW011` HIGH. A symlinked instruction file or `package.json` outside tool folders is `AW011` MEDIUM if its in-repo target was scanned. The link text is part of the fingerprint, so re-pointing a link is reported again. A link that leaves the repository, is absolute, is missing, or points at another link is not read.
+- Symlinked configs need `core.symlinks=true` for a consistent local scan. Without it (the Windows default), git checks a symlink out as a plain file holding the link text. A symlinked config then fails to parse and is reported as `AG-PARSE` HIGH.
 - It calls git only for read-only commands, with `core.fsmonitor`, `log.showSignature`, `core.hooksPath`, `diff.external` and `core.pager` pinned (plus `--no-textconv`/`--no-ext-diff`) so repository config cannot launch a program, and passes user-supplied refs after `--end-of-options`.
 - It fails closed: a file that cannot be parsed, or that exceeds a size or count limit, produces a HIGH finding (`AG-PARSE`, `AG-LIMIT`) that no baseline can suppress; a missing ref or a corrupt baseline is exit code 2. Never a silent pass.
 

@@ -7,7 +7,7 @@ from importlib import resources
 
 from agentgate.command import flags, tool_dir_refs
 from agentgate.discover import TOOL_DIRS
-from agentgate.model import Finding, Graph, Node, Severity, fingerprint
+from agentgate.model import Finding, Graph, Link, Node, Severity, fingerprint
 from agentgate.rules.declarative import META as DECL_META
 from agentgate.rules.declarative import RuleMeta
 
@@ -169,8 +169,20 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
                         out.append(_mk("AW015", doc.path,
                                        f"script {name} skips permission prompts: {val}", f"scripts.{name}"))
     for link in sorted(graph.symlinks):
-        out.append(_mk("AW011", link, f"{link} is a symlink (not followed; its target is not checked)",
-                       f"symlink:{link}", Severity.HIGH))
+        info = graph.links.get(link) or Link(None, Severity.HIGH)
+        if info.text is None:
+            msg, detail = f"{link} is a symlink (not followed; its target is not checked)", f"symlink:{link}"
+        else:
+            # the link text is part of the fingerprint: re-pointing a link is reported again
+            detail = f"symlink:{link}->{info.text}"
+            shown = repr(info.text[:200]) + ("..." if len(info.text) > 200 else "")
+            if info.target_hashes:
+                msg = f"{link} is a symlink to {shown}; its in-repo target {info.resolved} is scanned in its place"
+            else:
+                msg = f"{link} is a symlink to {shown} (not followed; its target is not checked)"
+        f = _mk("AW011", link, msg, detail, info.severity)
+        f.target_hashes = dict(info.target_hashes)
+        out.append(f)
     for link in sorted(graph.gitlinks):
         out.append(_mk("AW011", link, f"{link} is a submodule inside a tool config folder (not checked)",
                        f"gitlink:{link}", Severity.HIGH))

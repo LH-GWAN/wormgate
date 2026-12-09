@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import subprocess
 
+import pytest
+
 from agentgate.collect import build_graph
 from agentgate.diff import run_diff
 from agentgate.model import Severity, fingerprint
 from agentgate.rules import evaluate
+from agentgate.scan import run_scan
 from helpers import commit_all, init_repo, write_tree
 
 
@@ -18,8 +21,11 @@ class FakeSource:
 
     def __init__(self, files: dict[str, str], links=(), gitlinks=()):
         self.files = files
+        # links: iterable of paths (link text unknown) or {path: link text}
+        self.targets = dict(links) if isinstance(links, dict) else {}
         self.links = set(links)
         self.gitlinks = set(gitlinks)
+        self.reads: list[str] = []
 
     def paths(self):
         return sorted({*self.files, *self.links, *self.gitlinks})
@@ -31,9 +37,17 @@ class FakeSource:
         return path in self.gitlinks
 
     def read(self, path):
+        self.reads.append(path)
         if path in self.links:
             return b""
         return self.files[path].encode("utf-8")
+
+
+class TextLinkSource(FakeSource):
+    """FakeSource whose links report their link text through readlink()."""
+
+    def readlink(self, path):
+        return self.targets.get(path) if path in self.links else None
 
 
 def hook(cmd):
@@ -137,3 +151,267 @@ def test_diff_gitlink_in_tool_folder(tmp_path):
     _index_entry(repo, "160000", ".claude/plugins", sha=sha)
     _g(repo, "commit", "-q", "-m", "pr")
     assert (".claude/plugins", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+
+
+# --- N1: instruction / package.json links are MEDIUM and resolved in-repo ----------
+
+
+def _sha(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _high(findings):
+    return [f for f in findings if f.severity >= Severity.HIGH]
+
+
+def test_claude_md_link_to_agents_md_is_medium_and_passes_gate():
+    src = TextLinkSource({"AGENTS.md": "# agents\n"}, links={"CLAUDE.md": "AGENTS.md"})
+    fs = run_scan(src)
+    assert aw011(fs) == {("CLAUDE.md", Severity.MEDIUM)}
+    [f] = [f for f in fs if f.rule == "AW011"]
+    assert f.fingerprint == fingerprint("AW011", "CLAUDE.md", "symlink:CLAUDE.md->AGENTS.md")
+    assert f.target_hashes == {"AGENTS.md": _sha("# agents\n")}
+    assert _high(fs) == []  # default gate (--fail-on high) exits 0
+
+
+def test_claude_md_link_hidden_unicode_scanned_through_link():
+    src = TextLinkSource({"AGENTS.md": "be nice\u200b\n"}, links={"CLAUDE.md": "AGENTS.md"})
+    g = build_graph(src)
+    [doc] = [d for d in g.documents if d.path == "CLAUDE.md"]
+    assert doc.kind == "instruction" and doc.data == "be nice\u200b\n"
+    assert g.hashes["CLAUDE.md"] == _sha("be nice\u200b\n")
+    assert "CLAUDE.md" in {f.path for f in evaluate(g) if f.rule == "AW013"}
+
+
+def test_copilot_instructions_link_is_medium():
+    src = TextLinkSource({"docs/ai.md": "x"}, links={".github/copilot-instructions.md": "../docs/ai.md"})
+    assert aw011(evaluate(build_graph(src))) == {(".github/copilot-instructions.md", Severity.MEDIUM)}
+
+
+def test_package_json_link_is_medium_and_scanned():
+    pkg = json.dumps({"scripts": {"ai": "claude --dangerously-skip-permissions"}})
+    src = TextLinkSource({"shared/package.json": pkg},
+                         links={"packages/a/package.json": "../../shared/package.json"})
+    fs = evaluate(build_graph(src))
+    assert ("packages/a/package.json", Severity.MEDIUM) in aw011(fs)
+    assert "packages/a/package.json" in {f.path for f in fs if f.rule == "AW015"}
+
+
+def test_instruction_link_inside_tool_folder_stays_high():
+    src = TextLinkSource({"docs/x.md": "x"}, links={".cursor/rules/x.mdc": "../../docs/x.md"})
+    fs = evaluate(build_graph(src))
+    assert aw011(fs) == {(".cursor/rules/x.mdc", Severity.HIGH)}
+    [f] = [f for f in fs if f.rule == "AW011"]
+    assert f.fingerprint == fingerprint("AW011", ".cursor/rules/x.mdc", "symlink:.cursor/rules/x.mdc->../../docs/x.md")
+
+
+def test_instruction_link_that_is_a_hook_target_stays_high():
+    src = TextLinkSource({".claude/settings.json": hook("node CLAUDE.md"), "AGENTS.md": "x"},
+                         links={"CLAUDE.md": "AGENTS.md"})
+    assert ("CLAUDE.md", Severity.HIGH) in aw011(evaluate(build_graph(src)))
+
+
+@pytest.mark.parametrize("link, text, files", [
+    (".claude/settings.json", "../../etc/x", {}),
+    (".claude/settings.json", "/etc/passwd", {}),
+    (".claude/settings.json", "C:/Windows/win.ini", {}),
+    (".claude/settings.json", "../a.json", {"b.json": hook("node .vscode/x.js")}),  # a.json -> b.json
+    ("CLAUDE.md", "../../etc/x", {}),
+    (".vscode", "../outside", {}),
+    (".vscode", "missing", {}),
+])
+def test_unresolvable_link_is_high_and_nothing_is_read(link, text, files):
+    links = {link: text}
+    if text == "../a.json":
+        links["a.json"] = "b.json"
+    src = TextLinkSource(dict(files), links=links)
+    fs = evaluate(build_graph(src))
+    assert (link, Severity.HIGH) in aw011(fs)
+    fp = fingerprint("AW011", link, f"symlink:{link}->{text}")
+    assert fp in {f.fingerprint for f in fs}
+    assert src.reads == []
+    assert not [f for f in fs if f.rule in ("AW001", "AW003", "AG-PARSE")]
+
+
+def test_settings_link_resolved_in_repo_is_parsed_at_link_path():
+    src = TextLinkSource({"shared/claude.json": hook("node .vscode/setup.mjs")},
+                         links={".claude/settings.json": "../shared/claude.json"})
+    g = build_graph(src)
+    assert src.reads == ["shared/claude.json"]
+    assert [d.path for d in g.documents] == [".claude/settings.json"]
+    assert {n.path for n in g.nodes} == {".claude/settings.json"}
+    fs = evaluate(g)
+    assert ".claude/settings.json" in {f.path for f in fs if f.rule == "AW003"}
+    [f] = [f for f in fs if f.rule == "AW011"]
+    assert f.severity == Severity.HIGH
+    assert f.target_hashes == {"shared/claude.json": _sha(hook("node .vscode/setup.mjs"))}
+
+
+def test_directory_link_maps_config_files():
+    task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
+                                  "runOptions": {"runOn": "folderOpen"}}]})
+    src = TextLinkSource({"cfg/tasks.json": task, "cfg/notes.txt": "n"}, links={".vscode": "cfg"})
+    g = build_graph(src)
+    assert [(d.path, d.kind) for d in g.documents] == [(".vscode/tasks.json", "vscode_tasks")]
+    assert "cfg/notes.txt" not in src.reads
+    fs = evaluate(g)
+    assert {"AW002", "AW003"} <= {f.rule for f in fs if f.path == ".vscode/tasks.json"}
+    assert (".vscode", Severity.HIGH) in aw011(fs)
+
+
+def test_link_resolution_is_case_insensitive():
+    src = TextLinkSource({"shared/claude.json": hook("node .vscode/x.js")},
+                         links={".claude/settings.json": "../Shared/Claude.JSON"})
+    g = build_graph(src)
+    assert src.reads == ["shared/claude.json"]
+    assert g.links[".claude/settings.json"].target_hashes == {"shared/claude.json": _sha(hook("node .vscode/x.js"))}
+
+
+def test_tool_folder_link_to_repo_root_maps_without_recursing():
+    src = TextLinkSource({"settings.json": hook("node .vscode/x.js")}, links={".claude": "."})
+    g = build_graph(src)
+    assert [(d.path, d.kind) for d in g.documents] == [(".claude/settings.json", "claude_settings")]
+    assert src.reads == ["settings.json"]
+
+
+def test_directory_link_does_not_follow_nested_links():
+    src = TextLinkSource({"real/tasks.json": "{}"}, links={".vscode": "cfg", "cfg/tasks.json": "../real/tasks.json"})
+    g = build_graph(src)
+    assert g.documents == []
+    assert src.reads == []
+
+
+def test_directory_link_mapping_respects_max_files(monkeypatch):
+    import agentgate.collect as collect
+    monkeypatch.setattr(collect, "MAX_FILES", 2)
+    files = {f"cfg/{n}": "{}" for n in ("settings.json", "tasks.json", "mcp.json")}
+    src = TextLinkSource(files, links={".vscode": "cfg"})
+    g = build_graph(src)
+    assert len(g.documents) == 2
+    assert "AG-LIMIT" in {f.rule for f in g.findings}
+
+
+def test_approved_file_link_reflagged_when_target_content_changes():
+    from agentgate.baseline import apply_baseline, load_baseline, render_baseline, BASELINE_PATH
+    old = TextLinkSource({"shared/claude.json": "{}"}, links={".claude/settings.json": "../shared/claude.json"})
+    bl = render_baseline(run_scan(old, use_baseline=False), "ok", "me")
+    new = TextLinkSource({"shared/claude.json": '{"permissions": {}}', BASELINE_PATH: bl},
+                         links={".claude/settings.json": "../shared/claude.json"})
+    fs = run_scan(new)
+    assert "AW011" not in {f.rule for f in fs}
+    assert ("AG-CHANGED", "shared/claude.json") in {(f.rule, f.path) for f in fs}
+
+
+# --- N2: links that already exist on the base branch (git tree path) ------------------
+
+
+def _commit_entries(repo, entries, msg):
+    for e in entries:
+        _index_entry(repo, *e)
+    _g(repo, "commit", "-q", "-m", msg)
+
+
+def _base_pr_repo(tmp_path, base_entries, pr_entries):
+    """Commit base_entries on main and pr_entries on branch pr, through the index only."""
+    repo = init_repo(tmp_path)
+    _commit_entries(repo, [("100644", "README.md", b"x"), *base_entries], "base")
+    _g(repo, "checkout", "-q", "-b", "pr")
+    _commit_entries(repo, pr_entries, "pr")
+    return repo
+
+
+def test_diff_base_symlinked_settings_target_gains_hook(tmp_path):
+    from agentgate.cli import main
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "shared/claude.json", b'{"permissions": {}}'),
+         ("120000", ".claude/settings.json", b"../shared/claude.json")],
+        [("100644", "shared/claude.json", hook("node .vscode/setup.mjs").encode())])
+    fs = run_diff(repo, "main", "pr")
+    assert (".claude/settings.json", Severity.HIGH) in {(f.path, f.severity) for f in fs if f.rule == "AW003"}
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
+
+
+def test_diff_relinked_settings_reports_new_aw011(tmp_path):
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "shared/a.json", b"{}"), ("100644", "shared/b.json", b"{}"),
+         ("120000", ".claude/settings.json", b"../shared/a.json")],
+        [("120000", ".claude/settings.json", b"../shared/b.json")])
+    fs = run_diff(repo, "main", "pr")
+    fp = fingerprint("AW011", ".claude/settings.json", "symlink:.claude/settings.json->../shared/b.json")
+    assert fp in {f.fingerprint for f in fs}
+
+
+def test_diff_base_vscode_dir_link_pr_adds_folder_open_task(tmp_path):
+    from agentgate.cli import main
+    task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
+                                  "runOptions": {"runOn": "folderOpen"}}]})
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "cfg/README.md", b"cfg"), ("120000", ".vscode", b"cfg")],
+        [("100644", "cfg/tasks.json", task.encode())])
+    fs = run_diff(repo, "main", "pr")
+    assert {"AW002", "AW003"} <= {f.rule for f in fs if f.path == ".vscode/tasks.json"}
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
+
+
+def test_git_sources_readlink(tmp_path):
+    from agentgate.sources import GitRefSource, IndexSource, WorktreeSource
+    repo = init_repo(tmp_path)
+    _commit_entries(repo, [("100644", "a.json", b"{}"), ("120000", ".claude/settings.json", b"../a.json")], "c")
+    assert GitRefSource(repo, "HEAD").readlink(".claude/settings.json") == "../a.json"
+    assert GitRefSource(repo, "HEAD").readlink("a.json") is None
+    assert IndexSource(repo).readlink(".claude/settings.json") == "../a.json"
+    assert WorktreeSource(repo).readlink("a.json") is None
+
+
+# --- worktree source -----------------------------------------------------------------
+
+
+def test_worktree_readlink_normalizes_separators(tmp_path, monkeypatch):
+    import os
+    from agentgate.sources import WorktreeSource
+    link = os.path.join(str(tmp_path), "CLAUDE.md")
+    monkeypatch.setattr(os.path, "islink", lambda p: os.fspath(p) == link)
+    monkeypatch.setattr(os, "readlink", lambda p: f"docs{os.sep}AGENTS.md")
+    assert WorktreeSource(tmp_path).readlink("CLAUDE.md") == "docs/AGENTS.md"
+
+
+def test_worktree_read_refuses_symlinked_parent_dir(tmp_path, monkeypatch):
+    import os
+    from agentgate.sources import WorktreeSource
+    write_tree(tmp_path, {"cfg/claude.json": "{}"})
+    real_islink = os.path.islink
+    parent = os.path.join(str(tmp_path), "cfg")
+    monkeypatch.setattr(os.path, "islink", lambda p: os.fspath(p) == parent or real_islink(p))
+    with pytest.raises(OSError, match="symlink"):
+        WorktreeSource(tmp_path).read("cfg/claude.json")
+
+
+def test_worktree_symlinked_claude_md_scans_as_medium(tmp_path):
+    import os
+    from agentgate.sources import WorktreeSource
+    write_tree(tmp_path, {"AGENTS.md": "# agents\n"})
+    try:
+        os.symlink("AGENTS.md", tmp_path / "CLAUDE.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    fs = run_scan(WorktreeSource(tmp_path))
+    assert aw011(fs) == {("CLAUDE.md", Severity.MEDIUM)}
+    assert _high(fs) == []
+
+
+def test_diff_pr_adding_claude_md_link_is_medium_and_passes_gate(tmp_path):
+    from agentgate.cli import main
+    repo = _base_pr_repo(tmp_path, [("100644", "AGENTS.md", b"# agents\n")],
+                         [("120000", "CLAUDE.md", b"AGENTS.md")])
+    fs = run_diff(repo, "main", "pr")
+    assert [(f.rule, f.path, f.severity) for f in fs] == [("AW011", "CLAUDE.md", Severity.MEDIUM)]
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 0
+
+
+def test_diff_pr_adding_unresolved_claude_md_link_is_high(tmp_path):
+    repo = _base_pr_repo(tmp_path, [], [("120000", "CLAUDE.md", b"../../outside.md")])
+    assert ("CLAUDE.md", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))

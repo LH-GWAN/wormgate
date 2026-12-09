@@ -23,7 +23,8 @@ class Severity(IntEnum):
 
 
 def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    # surrogateescape: paths and git link texts may carry undecodable bytes
+    return hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
 def node_id(tool: str, path: str, key_path: str, command: str) -> str:
@@ -73,12 +74,23 @@ class Document:
 
 
 @dataclass
+class Link:
+    """A reported symlink: its link text and what in-repo resolution (one hop) found."""
+    text: str | None  # None: the source cannot report link text
+    severity: Severity
+    resolved: str | None = None  # in-repo file or directory the link points to, if resolved
+    # resolved file content scanned through the link: real path -> sha256 (content hash)
+    target_hashes: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Graph:
     source_name: str
     documents: list[Document]
     nodes: list[Node]
     findings: list[Finding]
-    # discovered files plus node target files: original path -> sha256 hex of content
+    # discovered files (a file read through a symlink under its link or virtual path and under its
+    # real path) plus node target files: original path -> sha256 hex of content
     hashes: dict[str, str]
     symlinks: set[str]
     # ALL source paths: lowercase path -> original path
@@ -89,3 +101,5 @@ class Graph:
     raw_hashes: dict[str, str] = field(default_factory=dict)
     # node target files that are not discovered documents: path -> text (UTF-8, errors replaced)
     target_texts: dict[str, str] = field(default_factory=dict)
+    # details for entries of `symlinks` (missing entry: HIGH, link text unknown)
+    links: dict[str, Link] = field(default_factory=dict)

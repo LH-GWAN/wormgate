@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .allrefs import run_all_refs
-from .baseline import BASELINE_PATH, render_baseline
+from .baseline import BASELINE_PATH, UNSUPPRESSIBLE, render_baseline
 from .diff import run_diff
 from .git import GitError
 from .model import Finding, Severity
@@ -87,8 +87,12 @@ def _baseline_update(args: argparse.Namespace) -> int:
     adir.mkdir(exist_ok=True)
     with open(target, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text if text.endswith("\n") else text + "\n")
-    n = len({f.fingerprint for f in findings})
-    print(f"agentgate: wrote {n} suppressions to {BASELINE_PATH}")
+    n = len({f.fingerprint for f in findings if f.rule not in UNSUPPRESSIBLE})
+    skipped = len({f.fingerprint for f in findings if f.rule in UNSUPPRESSIBLE})
+    msg = f"agentgate: wrote {n} suppressions to {BASELINE_PATH}"
+    if skipped:
+        msg += f"; skipped {skipped} AG-PARSE/AG-LIMIT findings (never suppressible; fix the files instead)"
+    print(msg)
     return 0
 
 

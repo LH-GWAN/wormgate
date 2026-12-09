@@ -10,6 +10,8 @@ from .parsers import ParseError, decode, parse_toml
 from .sources import FileSource
 
 BASELINE_PATH = ".agentgate/baseline.toml"
+# fail-closed findings (spec 5.4/5.7): always reported, never written to or honoured from a baseline
+UNSUPPRESSIBLE = frozenset({"AG-PARSE", "AG-LIMIT"})
 
 
 @dataclass
@@ -66,7 +68,7 @@ def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:
              "# An approved finding is re-flagged (AG-CHANGED) when its target file content changes.", ""]
     seen: set[str] = set()
     for f in findings:
-        if f.fingerprint in seen:
+        if f.fingerprint in seen or f.rule in UNSUPPRESSIBLE:
             continue
         seen.add(f.fingerprint)
         th = ", ".join(f"{_q(k)} = {_q(v)}" for k, v in f.target_hashes.items())
@@ -85,13 +87,13 @@ def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:
 
 def apply_baseline(findings: list[Finding], baseline: dict[str, Entry], graph: Graph,
                    check_content: bool) -> list[Finding]:
-    remaining = [f for f in findings if f.fingerprint not in baseline]
+    remaining = [f for f in findings if f.rule in UNSUPPRESSIBLE or f.fingerprint not in baseline]
     if not check_content:
         return sorted(remaining, key=_key)
     changed: dict[str, Finding] = {}
     for f in findings:
         entry = baseline.get(f.fingerprint)
-        if entry is None:
+        if entry is None or f.rule in UNSUPPRESSIBLE:
             continue
         for t, old in entry.target_hashes.items():
             new = graph.hashes.get(t, "")

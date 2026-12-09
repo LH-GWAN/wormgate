@@ -127,3 +127,12 @@ def test_cli_baseline_update_refuses_symlink_mocked(tmp_path, monkeypatch, capsy
     assert main(["baseline", "update", str(tmp_path)]) == 2
     assert "symlink" in capsys.readouterr().err
     assert not (tmp_path / ".agentgate").exists()
+
+
+def test_cli_baseline_update_skips_parse_and_limit(tmp_path, capsys):
+    write_tree(tmp_path, {**SAME, ".vscode/tasks.json": "{bad"})
+    assert main(["baseline", "update", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "skipped 1" in out and "AG-PARSE" in out
+    assert "AG-PARSE" not in (tmp_path / BASELINE_PATH).read_text(encoding="utf-8")
+    assert main(["scan", str(tmp_path)]) == 1

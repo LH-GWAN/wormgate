@@ -17,7 +17,8 @@ message = "Settings auto-trust or pre-approve project MCP servers."
 help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
 kinds = ["claude_settings"]
 key = "enabledMcpjsonServers"
-match = "exists"
+match = "item_regex"
+value = '.'
 
 [[rule]]
 id = "AW005"

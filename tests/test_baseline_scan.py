@@ -127,3 +127,52 @@ def test_render_rejects_lone_surrogate():
     f = Finding("AW001", Severity.INFO, "a\udc80.json", "m", "fp3", None, {})
     with pytest.raises(ValueError):
         render_baseline([f], "r", "a")
+
+
+# --- I5 -------------------------------------------------------------------------------------
+
+
+def test_render_skips_unsuppressible():
+    fs = [Finding("AG-PARSE", Severity.HIGH, "a.json", "m", "fp-p"),
+          Finding("AG-LIMIT", Severity.HIGH, "b.json", "m", "fp-l"),
+          Finding("AW001", Severity.INFO, "c.json", "m", "fp-ok")]
+    assert [e["fingerprint"] for e in tomllib.loads(render_baseline(fs, "r", "a"))["suppress"]] == ["fp-ok"]
+
+
+def test_apply_never_removes_parse_or_limit(tmp_path):
+    from agentgate.baseline import apply_baseline
+    from agentgate.model import Graph
+    fs = [Finding("AG-PARSE", Severity.HIGH, "a.json", "m", "fp-p"),
+          Finding("AG-LIMIT", Severity.HIGH, ".", "m", "fp-l")]
+    base = {fp: Entry(fp, "AG-PARSE", "a.json", {}, "r", "a") for fp in ("fp-p", "fp-l")}
+    g = Graph("t", [], [], [], {}, set(), {})
+    for check in (True, False):
+        assert {f.fingerprint for f in apply_baseline(fs, base, g, check_content=check)} == {"fp-p", "fp-l"}
+
+
+def test_scan_reports_baselined_parse_error(tmp_path):
+    root = write_tree(tmp_path, {".vscode/tasks.json": "{bad"})
+    fs = run_scan(WorktreeSource(root), use_baseline=False)
+    forged = (f'[[suppress]]\nfingerprint = "{fs[0].fingerprint}"\nrule = "AG-PARSE"\npath = "x"\n'
+              'target_hashes = {}\nreason = "x"\napprover = "y"\n')
+    write_tree(root, {BASELINE_PATH: forged})
+    assert [f.rule for f in run_scan(WorktreeSource(root))] == ["AG-PARSE"]
+
+
+# --- I11 --------------------------------------------------------------------------------------
+
+
+def test_hashes_normalize_crlf_but_ioc_uses_raw_bytes(tmp_path):
+    import hashlib
+    from agentgate.collect import build_graph
+    from agentgate.rules import evaluate
+    from agentgate.rules.code import Iocs
+    crlf = b"harmless\r\npayload\r\n"
+    root = write_tree(tmp_path, {".claude/settings.json": HOOK.replace(".vscode/setup.mjs", ".claude/a.js"),
+                                 ".claude/a.js": crlf})
+    g = build_graph(WorktreeSource(root))
+    assert g.hashes[".claude/a.js"] == hashlib.sha256(crlf.replace(b"\r\n", b"\n")).hexdigest()
+    raw = hashlib.sha256(crlf).hexdigest()
+    [f] = [f for f in evaluate(g, Iocs((), frozenset({raw}), frozenset())) if f.rule == "AW004"]
+    from agentgate.model import fingerprint
+    assert f.fingerprint == fingerprint("AW004", ".claude/a.js", g.hashes[".claude/a.js"])

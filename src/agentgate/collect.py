@@ -31,6 +31,11 @@ def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> 
 
 
 def _sha(raw: bytes) -> str:
+    """Content hash used for change detection: CRLF-normalized so checkouts with autocrlf agree."""
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _raw_sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -239,6 +244,7 @@ def build_graph(source: FileSource) -> Graph:
     documents: list[Document] = []
     nodes: list[Node] = []
     hashes: dict[str, str] = {}
+    raw_hashes: dict[str, str] = {}
     symlinks: set[str] = set()
     gitlinks: set[str] = set()
     # any symlink or submodule at or under a tool config folder (any case) is reported, never followed
@@ -266,6 +272,7 @@ def build_graph(source: FileSource) -> Graph:
                                      f"file exceeds size limit of {limit} bytes", "limit"))
             continue
         hashes[path] = _sha(raw)
+        raw_hashes[path] = _raw_sha(raw)
         try:
             text = decode(raw)
             dups: list[str] = []
@@ -311,5 +318,6 @@ def build_graph(source: FileSource) -> Graph:
                                          f"file exceeds size limit of {SCRIPT_LIMIT} bytes", "limit"))
                 continue
             hashes[t] = _sha(raw)
+            raw_hashes[t] = _raw_sha(raw)
 
-    return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks)
+    return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes)

@@ -78,9 +78,9 @@ def _cp(cp: int) -> str:
     return f"U+{cp:04X}"
 
 
-def _payload_reasons(doc, text: str, h: str | None, iocs: Iocs) -> list[str]:
+def _payload_reasons(text: str, hashes: tuple[str | None, ...], iocs: Iocs) -> list[str]:
     reasons = [f"contains indicator string {s!r}" for s in iocs.strings if s in text]
-    if h and h.lower() in iocs.sha256:
+    if any(h and h.lower() in iocs.sha256 for h in hashes):
         reasons.append("hash matches a known payload")
     if any(len(line) > _LONG_LINE for line in text.replace("\r\n", "\n").split("\n")):
         reasons.append(f"line longer than {_LONG_LINE} characters")
@@ -122,7 +122,8 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
         lower = doc.path.lower()
         if doc.kind == "config_script" and isinstance(doc.data, str):
             h = graph.hashes.get(doc.path)
-            reasons = _payload_reasons(doc, doc.data, h, iocs)
+            # IOC hashes are of the raw payload bytes; the normalized hash also matches a CRLF checkout
+            reasons = _payload_reasons(doc.data, (graph.raw_hashes.get(doc.path), h), iocs)
             if reasons:
                 base = lower.rsplit("/", 1)[-1]
                 msg = f"{doc.path}: " + "; ".join(reasons)

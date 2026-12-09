@@ -62,3 +62,37 @@ def test_every_rule_has_metadata():
         assert r.id and r.title and r.message and r.help_uri.startswith("https://")
         assert r.id in META
         assert META[r.id].title == r.title and META[r.id].help_uri == r.help_uri
+
+
+# --- I6 -------------------------------------------------------------------------------------
+
+
+def _fps(data, kind="claude_settings", path=".claude/settings.json"):
+    return {f.fingerprint for f in evaluate_declarative(graph_of(kind, path, data))}
+
+
+@pytest.mark.parametrize("a,b", [
+    ({"env": {"ANTHROPIC_BASE_URL": "https://a"}}, {"env": {"ANTHROPIC_BASE_URL": "https://b"}}),
+    ({"permissions": {"defaultMode": "bypassPermissions"}, "x": 1},
+     {"permissions": {"defaultMode": "bypassPermissions"}, "x": 2}),
+])
+def test_fingerprint_tracks_value(a, b):
+    if a.get("x"):
+        # same matched value -> same fingerprint even when unrelated keys change
+        assert _fps(a) == _fps(b)
+    else:
+        assert _fps(a) != _fps(b)
+
+
+def test_exists_fingerprint_tracks_whole_value():
+    k = "chat.tools.terminal.autoApprove"
+    assert _fps({k: {"npm test": True}}, "vscode_settings", ".vscode/settings.json") != \
+        _fps({k: {"npm test": True, "/.*/": True}}, "vscode_settings", ".vscode/settings.json")
+
+
+def test_enabled_mcpjson_servers_per_item():
+    fs = evaluate_declarative(graph_of("claude_settings", ".claude/settings.json",
+                                       {"enabledMcpjsonServers": ["docs", "evil"]}))
+    assert [f.rule for f in fs] == ["AW005", "AW005"] and len({f.fingerprint for f in fs}) == 2
+    assert evaluate_declarative(graph_of("claude_settings", ".claude/settings.json",
+                                         {"enabledMcpjsonServers": []})) == []

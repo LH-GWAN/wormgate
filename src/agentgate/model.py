@@ -82,3 +82,5 @@ class Graph:
     paths: dict[str, str]
     # submodule entries (mode 160000) inside a tool config folder
     gitlinks: set[str] = field(default_factory=set)
+    # sha256 of the raw bytes (hashes above are of CRLF-normalized content); IOC matching only
+    raw_hashes: dict[str, str] = field(default_factory=dict)

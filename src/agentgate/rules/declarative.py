@@ -1,6 +1,8 @@
 """TOML-declared rules evaluated over Graph.documents."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import tomllib
 from dataclasses import dataclass
@@ -71,23 +73,28 @@ def _lookup(data: dict, rule: DeclRule) -> object:
     return cur
 
 
-def _matches(rule: DeclRule, val: object) -> list[str]:
-    """Return matched keys/items ('' for whole-value matches); empty list = no match."""
+def _matches(rule: DeclRule, val: object) -> list[tuple[str, object]]:
+    """Return (matched key/item or '' for whole-value matches, value at the match); [] = no match."""
     if val is _MISSING:
         return []
     m = rule.match
     if m == "exists":
-        return [""]
+        return [("", val)]
     if m == "true":
-        return [""] if val is True else []
+        return [("", val)] if val is True else []
     if m == "equals":
-        return [""] if isinstance(val, str) and val == rule.value else []
+        return [("", val)] if isinstance(val, str) and val == rule.value else []
     rx = re.compile(rule.value or "", re.IGNORECASE)
     if m == "key_regex":
-        return [k for k in val if isinstance(k, str) and rx.search(k)] if isinstance(val, dict) else []
+        return [(k, v) for k, v in val.items() if isinstance(k, str) and rx.search(k)] if isinstance(val, dict) else []
     if m == "item_regex":
-        return [i for i in val if isinstance(i, str) and rx.search(i)] if isinstance(val, list) else []
+        return [(i, i) for i in val if isinstance(i, str) and rx.search(i)] if isinstance(val, list) else []
     return []
+
+
+def _value_digest(value: object) -> str:
+    text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
 
 
 def evaluate_declarative(graph: Graph) -> list[Finding]:
@@ -99,10 +106,11 @@ def evaluate_declarative(graph: Graph) -> list[Finding]:
         for rule in rules:
             if doc.kind not in rule.kinds:
                 continue
-            for matched in _matches(rule, _lookup(doc.data, rule)):
+            for matched, value in _matches(rule, _lookup(doc.data, rule)):
                 msg = f"{rule.message} ({matched})" if matched else rule.message
+                detail = f"{rule.key}:{matched}:{_value_digest(value)}"
                 out.append(Finding(
                     rule=rule.id, severity=rule.severity, path=doc.path, message=msg,
-                    fingerprint=fingerprint(rule.id, doc.path, f"{rule.key}:{matched}"),
+                    fingerprint=fingerprint(rule.id, doc.path, detail),
                 ))
     return out

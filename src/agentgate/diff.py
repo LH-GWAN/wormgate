@@ -73,8 +73,15 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
                 f"{n.event} target {t} changed", fp, n.id, {t: new} if new else {})
 
     base_tip = GitRefSource(repo, base)
-    out = apply_baseline([*reported, *changed.values()], load_baseline(base_tip), head_g,
-                         check_content=False)
+    # spec 5.5: an approval pins the target content it was given for, also in diff mode
+    applied = apply_baseline([*reported, *changed.values()], load_baseline(base_tip), head_g,
+                             check_content=True)
+    by_fp: dict[str, Finding] = {}
+    for f in applied:  # AG-CHANGED from the baseline and from node comparison share fingerprints
+        old = by_fp.get(f.fingerprint)
+        if old is None or f.severity > old.severity:
+            by_fp[f.fingerprint] = f
+    out = list(by_fp.values())
     if _baseline_changed(head_src, base_tip):
         out.append(Finding(
             "AG-BASELINE", Severity.MEDIUM, BASELINE_PATH,

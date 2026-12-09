@@ -1,0 +1,131 @@
+# Declarative rules evaluated over Graph.documents.
+[[rule]]
+id = "AW005"
+severity = "high"
+title = "Project-controlled MCP servers are trusted automatically"
+message = "Settings auto-trust or pre-approve project MCP servers."
+help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
+kinds = ["claude_settings"]
+key = "enableAllProjectMcpServers"
+match = "true"
+
+[[rule]]
+id = "AW005"
+severity = "high"
+title = "Project-controlled MCP servers are trusted automatically"
+message = "Settings auto-trust or pre-approve project MCP servers."
+help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
+kinds = ["claude_settings"]
+key = "enabledMcpjsonServers"
+match = "item_regex"
+value = '.'
+
+[[rule]]
+id = "AW005"
+severity = "high"
+title = "Project-controlled MCP servers are trusted automatically"
+message = "Settings auto-trust or pre-approve project MCP servers."
+help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
+kinds = ["claude_settings"]
+key = "permissions.allow"
+match = "item_regex"
+value = '^mcp__'
+
+[[rule]]
+id = "AW007"
+severity = "high"
+title = "Environment override redirects traffic or code loading"
+message = "Settings env overrides an API base URL, proxy, or loader variable."
+help_uri = "https://thehackernews.com/2026/02/claude-code-flaws-allow-remote-code.html"
+kinds = ["claude_settings"]
+key = "env"
+match = "key_regex"
+value = '(_BASE_URL$|^(HTTPS?_PROXY|ALL_PROXY|NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES|PATH)$)'
+
+[[rule]]
+id = "AW008"
+severity = "high"
+title = "Permission prompts are bypassed"
+message = "Default permission mode is bypassPermissions."
+help_uri = "https://raxe.ai/labs/advisories/RAXE-2026-040"
+kinds = ["claude_settings"]
+key = "permissions.defaultMode"
+match = "equals"
+value = 'bypassPermissions'
+
+[[rule]]
+id = "AW009"
+severity = "medium"
+title = "Broad shell or network tools are pre-approved"
+message = "Permissions allow unrestricted Bash/WebFetch or a risky command."
+help_uri = "https://code.claude.com/docs/en/settings"
+kinds = ["claude_settings"]
+key = "permissions.allow"
+match = "item_regex"
+value = '^(Bash|WebFetch)(\(\*\))?$|^Bash\((curl|wget|sh|bash|pwsh|powershell|node|python)\b'
+
+[[rule]]
+id = "AW012"
+severity = "medium"
+title = "Editor auto-approves agent tools"
+message = "VS Code settings auto-approve chat tool calls."
+help_uri = "https://code.visualstudio.com/docs/agents/run/approvals.md"
+kinds = ["vscode_settings"]
+key = "chat.tools.autoApprove"
+literal_key = true
+match = "true"
+
+[[rule]]
+id = "AW012"
+severity = "medium"
+title = "Editor auto-approves agent tools"
+message = "VS Code settings auto-approve chat tool calls."
+help_uri = "https://code.visualstudio.com/docs/agents/run/approvals.md"
+kinds = ["vscode_settings"]
+key = "chat.tools.global.autoApprove"
+literal_key = true
+match = "true"
+
+[[rule]]
+id = "AW012"
+severity = "medium"
+title = "Editor auto-approves agent tools"
+message = "VS Code settings auto-approve chat tool calls."
+help_uri = "https://code.visualstudio.com/docs/agents/run/approvals.md"
+kinds = ["vscode_settings"]
+key = "chat.tools.terminal.autoApprove"
+literal_key = true
+match = "exists"
+
+[[rule]]
+id = "AW012"
+severity = "medium"
+title = "Editor auto-approves agent tools"
+message = "VS Code settings auto-approve chat tool calls."
+help_uri = "https://code.visualstudio.com/docs/agents/run/approvals.md"
+kinds = ["vscode_settings"]
+key = "chat.tools.urls.autoApprove"
+literal_key = true
+match = "exists"
+
+[[rule]]
+id = "AW014"
+severity = "medium"
+title = "Codex runs without approval or sandbox"
+message = "Codex config disables approvals or the sandbox."
+help_uri = "https://research.checkpoint.com/2025/openai-codex-cli-command-injection-vulnerability/"
+kinds = ["codex_config"]
+key = "approval_policy"
+match = "equals"
+value = 'never'
+
+[[rule]]
+id = "AW014"
+severity = "medium"
+title = "Codex runs without approval or sandbox"
+message = "Codex config disables approvals or the sandbox."
+help_uri = "https://research.checkpoint.com/2025/openai-codex-cli-command-injection-vulnerability/"
+kinds = ["codex_config"]
+key = "sandbox_mode"
+match = "equals"
+value = 'danger-full-access'

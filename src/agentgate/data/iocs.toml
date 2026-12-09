@@ -1,0 +1,6 @@
+# Indicators of compromise for AW004. Matching is static; nothing is executed.
+strings = ["bun-v1.3.13", "__DAEMONIZED"]
+names = ["setup.mjs", "execution.js", "router_runtime.js", "Math_Symbol.js"]
+# SHA-256 of known payload files (lowercase hex). Fill from public IOC lists
+# published by StepSecurity and Elastic; do not add unverified hashes.
+sha256 = []

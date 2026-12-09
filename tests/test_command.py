@@ -40,3 +40,12 @@ def test_flags(cmd, expected):
 
 def test_args_array_same_as_string():
     assert flags(join_command("node", ["-e", "x"])) == {"inline_exec"}
+
+
+@pytest.mark.parametrize("cmd", [
+    "node .vscode/setup.mjs;", "node .vscode/setup.mjs&&echo",
+    'bash -c "node .vscode/setup.mjs;echo"', "$(node .vscode/setup.mjs)",
+    "node .vscode//setup.mjs",
+])
+def test_repo_refs_shell_separators(cmd):
+    assert repo_refs(cmd, P) == [".vscode/setup.mjs"]

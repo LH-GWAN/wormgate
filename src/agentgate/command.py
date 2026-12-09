@@ -39,6 +39,9 @@ def tokens(cmd: str) -> list[str]:
         return cmd.split()
 
 
+_SEP_RE = re.compile(r"[;&|()<>`$\s]+")
+
+
 def _unquote(s: str) -> str:
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
         return s[1:-1]
@@ -49,12 +52,15 @@ def _candidates(cmd: str, depth: int = 0):
     for tok in tokens(cmd) + cmd.split():
         tok = _unquote(tok)
         yield tok
+        for piece in _SEP_RE.split(tok):
+            if piece and piece != tok:
+                yield piece
         if depth < _MAX_DEPTH and re.search(r"\s", tok) and tok != cmd:
             yield from _candidates(tok, depth + 1)
 
 
 def _normalize(cand: str) -> str:
-    cand = cand.replace("\\", "/")
+    cand = re.sub(r"/{2,}", "/", cand.replace("\\", "/"))
     while cand.startswith("./"):
         cand = cand[2:]
     return cand

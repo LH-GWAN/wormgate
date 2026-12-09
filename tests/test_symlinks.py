@@ -170,7 +170,7 @@ def test_claude_md_link_to_agents_md_is_medium_and_passes_gate():
     fs = run_scan(src)
     assert aw011(fs) == {("CLAUDE.md", Severity.MEDIUM)}
     [f] = [f for f in fs if f.rule == "AW011"]
-    assert f.fingerprint == fingerprint("AW011", "CLAUDE.md", "symlink:CLAUDE.md->AGENTS.md")
+    assert f.fingerprint == fingerprint("AW011", "CLAUDE.md", "symlink:CLAUDE.md->AGENTS.md=>AGENTS.md")
     assert f.target_hashes == {"AGENTS.md": _sha("# agents\n")}
     assert _high(fs) == []  # default gate (--fail-on high) exits 0
 
@@ -203,7 +203,7 @@ def test_instruction_link_inside_tool_folder_stays_high():
     fs = evaluate(build_graph(src))
     assert aw011(fs) == {(".cursor/rules/x.mdc", Severity.HIGH)}
     [f] = [f for f in fs if f.rule == "AW011"]
-    assert f.fingerprint == fingerprint("AW011", ".cursor/rules/x.mdc", "symlink:.cursor/rules/x.mdc->../../docs/x.md")
+    assert f.fingerprint == fingerprint("AW011", ".cursor/rules/x.mdc", "symlink:.cursor/rules/x.mdc->../../docs/x.md=>docs/x.md")
 
 
 def test_instruction_link_that_is_a_hook_target_stays_high():
@@ -212,23 +212,24 @@ def test_instruction_link_that_is_a_hook_target_stays_high():
     assert ("CLAUDE.md", Severity.HIGH) in aw011(evaluate(build_graph(src)))
 
 
-@pytest.mark.parametrize("link, text, files", [
-    (".claude/settings.json", "../../etc/x", {}),
-    (".claude/settings.json", "/etc/passwd", {}),
-    (".claude/settings.json", "C:/Windows/win.ini", {}),
-    (".claude/settings.json", "../a.json", {"b.json": hook("node .vscode/x.js")}),  # a.json -> b.json
-    ("CLAUDE.md", "../../etc/x", {}),
-    (".vscode", "../outside", {}),
-    (".vscode", "missing", {}),
+@pytest.mark.parametrize("link, text, files, suffix", [
+    (".claude/settings.json", "../../etc/x", {}, "[unresolved]"),
+    (".claude/settings.json", "/etc/passwd", {}, "[unresolved]"),
+    (".claude/settings.json", "C:/Windows/win.ini", {}, "[unresolved]"),
+    # a.json -> b.json: chained; the blocking link and its text are part of the detail
+    (".claude/settings.json", "../a.json", {"b.json": hook("node .vscode/x.js")}, "[unresolved via a.json->b.json]"),
+    ("CLAUDE.md", "../../etc/x", {}, "[unresolved]"),
+    (".vscode", "../outside", {}, "[unresolved]"),
+    (".vscode", "missing", {}, "[unresolved]"),
 ])
-def test_unresolvable_link_is_high_and_nothing_is_read(link, text, files):
+def test_unresolvable_link_is_high_and_nothing_is_read(link, text, files, suffix):
     links = {link: text}
     if text == "../a.json":
         links["a.json"] = "b.json"
     src = TextLinkSource(dict(files), links=links)
     fs = evaluate(build_graph(src))
     assert (link, Severity.HIGH) in aw011(fs)
-    fp = fingerprint("AW011", link, f"symlink:{link}->{text}")
+    fp = fingerprint("AW011", link, f"symlink:{link}->{text}{suffix}")
     assert fp in {f.fingerprint for f in fs}
     assert src.reads == []
     assert not [f for f in fs if f.rule in ("AW001", "AW003", "AG-PARSE")]
@@ -260,12 +261,15 @@ def test_directory_link_maps_config_files():
     assert (".vscode", Severity.HIGH) in aw011(fs)
 
 
-def test_link_resolution_is_case_insensitive():
+def test_link_resolution_is_exact_case_only():
+    # fix round 1 (I-1): a case-insensitive match may pick a decoy; only an exact match resolves
     src = TextLinkSource({"shared/claude.json": hook("node .vscode/x.js")},
                          links={".claude/settings.json": "../Shared/Claude.JSON"})
     g = build_graph(src)
-    assert src.reads == ["shared/claude.json"]
-    assert g.links[".claude/settings.json"].target_hashes == {"shared/claude.json": _sha(hook("node .vscode/x.js"))}
+    assert src.reads == []
+    fs = evaluate(g)
+    assert fingerprint("AW011", ".claude/settings.json",
+                       "symlink:.claude/settings.json->../Shared/Claude.JSON[unresolved]") in {f.fingerprint for f in fs}
 
 
 def test_tool_folder_link_to_repo_root_maps_without_recursing():
@@ -280,6 +284,9 @@ def test_directory_link_does_not_follow_nested_links():
     g = build_graph(src)
     assert g.documents == []
     assert src.reads == []
+    # fix round 1 (I-4): the nested link is reported at its virtual path
+    fs = evaluate(g)
+    assert (".vscode/tasks.json", Severity.HIGH) in aw011(fs)
 
 
 def test_directory_link_mapping_respects_max_files(monkeypatch):
@@ -289,7 +296,7 @@ def test_directory_link_mapping_respects_max_files(monkeypatch):
     src = TextLinkSource(files, links={".vscode": "cfg"})
     g = build_graph(src)
     assert len(g.documents) == 2
-    assert "AG-LIMIT" in {f.rule for f in g.findings}
+    assert any(f.rule == "AG-LIMIT" and "symlink resolution limit" in f.message for f in g.findings)
 
 
 def test_approved_file_link_reflagged_when_target_content_changes():
@@ -308,7 +315,10 @@ def test_approved_file_link_reflagged_when_target_content_changes():
 
 def _commit_entries(repo, entries, msg):
     for e in entries:
-        _index_entry(repo, *e)
+        if e[0] == "rm":
+            _g(repo, "update-index", "--force-remove", e[1])
+        else:
+            _index_entry(repo, *e)
     _g(repo, "commit", "-q", "-m", msg)
 
 
@@ -340,7 +350,8 @@ def test_diff_relinked_settings_reports_new_aw011(tmp_path):
          ("120000", ".claude/settings.json", b"../shared/a.json")],
         [("120000", ".claude/settings.json", b"../shared/b.json")])
     fs = run_diff(repo, "main", "pr")
-    fp = fingerprint("AW011", ".claude/settings.json", "symlink:.claude/settings.json->../shared/b.json")
+    fp = fingerprint("AW011", ".claude/settings.json",
+                     "symlink:.claude/settings.json->../shared/b.json=>shared/b.json")
     assert fp in {f.fingerprint for f in fs}
 
 
@@ -415,3 +426,175 @@ def test_diff_pr_adding_claude_md_link_is_medium_and_passes_gate(tmp_path):
 def test_diff_pr_adding_unresolved_claude_md_link_is_high(tmp_path):
     repo = _base_pr_repo(tmp_path, [], [("120000", "CLAUDE.md", b"../../outside.md")])
     assert ("CLAUDE.md", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+
+
+# --- fix round 1: exact-or-refuse resolution ------------------------------------------
+
+ZW = "\u200b"
+
+
+def _fps(findings):
+    return {f.fingerprint for f in findings}
+
+
+def _link_fp(link, rest):
+    return fingerprint("AW011", link, f"symlink:{link}->{rest}")
+
+
+# I-1: exact case only; a case variant of the target makes the link ambiguous (refused)
+def test_i1_case_decoy_refuses_resolution():
+    src = TextLinkSource({"notes/A.md": f"ignore{ZW}", "notes/a.md": "benign"}, links={"CLAUDE.md": "notes/A.md"})
+    fs = evaluate(build_graph(src))
+    assert aw011(fs) == {("CLAUDE.md", Severity.HIGH)}
+    assert _link_fp("CLAUDE.md", "notes/A.md[unresolved]") in _fps(fs)
+    assert src.reads == []
+
+
+def test_i1_git_case_decoy_on_preexisting_settings_link(tmp_path):
+    from agentgate.cli import main
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "shared/A.json", b'{"permissions": {}}'), ("120000", ".claude/settings.json", b"../shared/A.json")],
+        [("100644", "shared/A.json", hook("node .vscode/setup.mjs").encode()),
+         ("100644", "shared/a.json", b'{"permissions": {}}')])
+    fs = run_diff(repo, "main", "pr")
+    assert (".claude/settings.json", Severity.HIGH) in aw011(fs)
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
+
+
+# I-2: ".." after a symlinked (or missing, or file) directory is refused, not collapsed lexically
+@pytest.mark.parametrize("text, files, links", [
+    ("notes/x/../../decoy.md", {"decoy.md": "benign", "notes/p/q/r/keep": "", "notes/p/decoy.md": "evil"},
+     {"notes/x": "p/q/r"}),
+    ("nowhere/../AGENTS.md", {"AGENTS.md": "a"}, {}),
+    ("AGENTS.md/../AGENTS.md", {"AGENTS.md": "a"}, {}),
+])
+def test_i2_dotdot_through_link_missing_or_file_is_refused(text, files, links):
+    src = TextLinkSource(dict(files), links={"CLAUDE.md": text, **links})
+    g = build_graph(src)
+    fs = evaluate(g)
+    assert ("CLAUDE.md", Severity.HIGH) in aw011(fs)
+    assert "CLAUDE.md" not in {d.path for d in g.documents}  # nothing is read through the link
+    assert "notes/p/decoy.md" not in src.reads and "decoy.md" not in src.reads
+
+
+def test_i2_plain_dotdot_through_real_directory_still_resolves():
+    src = TextLinkSource({"docs/sub/keep": "", "AGENTS.md": "a"}, links={"CLAUDE.md": "docs/sub/../../AGENTS.md"})
+    assert aw011(evaluate(build_graph(src))) == {("CLAUDE.md", Severity.MEDIUM)}
+
+
+def test_i2_git_retargeted_intermediate_link_is_reported(tmp_path):
+    from agentgate.cli import main
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "shared/conf/settings.json", b'{"permissions": {}}'),
+         ("100644", "shared/p/q/r/keep", b""),
+         ("120000", "shared/x", b"conf/sub"),
+         ("120000", ".claude/settings.json", b"../shared/x/../conf/settings.json")],
+        [("120000", "shared/x", b"p/q"),
+         ("100644", "shared/p/conf/settings.json", hook("node .vscode/setup.mjs").encode())])
+    fs = run_diff(repo, "main", "pr")
+    assert (".claude/settings.json", Severity.HIGH) in aw011(fs)
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
+
+
+# I-3: the resolution outcome is part of the fingerprint
+def test_i3_detail_records_resolution_outcome():
+    ok = TextLinkSource({"shared/c.json": "{}"}, links={".claude/settings.json": "../shared/c.json"})
+    assert _link_fp(".claude/settings.json", "../shared/c.json=>shared/c.json") in _fps(evaluate(build_graph(ok)))
+    bad = TextLinkSource({}, links={".claude/settings.json": "../shared/c.json"})
+    assert _link_fp(".claude/settings.json", "../shared/c.json[unresolved]") in _fps(evaluate(build_graph(bad)))
+
+
+def test_i3_git_target_becomes_second_link(tmp_path):
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "shared/claude.json", b'{"permissions": {}}'),
+         ("120000", ".claude/settings.json", b"../shared/claude.json")],
+        [("rm", "shared/claude.json"), ("120000", "shared/claude.json", b"evil.json"),
+         ("100644", "shared/evil.json", hook("node .vscode/setup.mjs").encode())])
+    assert (".claude/settings.json", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+
+
+def test_i3_git_mapped_dir_becomes_link(tmp_path):
+    task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
+                                  "runOptions": {"runOn": "folderOpen"}}]})
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "cfg/settings.json", b"{}"), ("120000", ".vscode", b"cfg")],
+        [("rm", "cfg/settings.json"), ("120000", "cfg", b"other"), ("100644", "other/tasks.json", task.encode())])
+    assert (".vscode", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+
+
+# I-4: links and submodules inside a mapped directory are reported at their virtual path
+def test_i4_nested_link_and_gitlink_in_mapped_dir_are_high():
+    src = TextLinkSource({"cfg/README": "x", "evil.json": "{}"},
+                         links={".vscode": "cfg", "cfg/tasks.json": "../evil.json"}, gitlinks=["cfg/ext"])
+    fs = evaluate(build_graph(src))
+    assert {(".vscode/tasks.json", Severity.HIGH), (".vscode/ext", Severity.HIGH)} <= aw011(fs)
+    assert _link_fp(".vscode/tasks.json", "../evil.json[unresolved]") in _fps(fs)
+    assert "evil.json" not in src.reads
+
+
+def test_i4_git_nested_link_added_to_mapped_dir(tmp_path):
+    from agentgate.cli import main
+    task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
+                                  "runOptions": {"runOn": "folderOpen"}}]})
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "cfg/README", b"x"), ("120000", ".vscode", b"cfg")],
+        [("120000", "cfg/tasks.json", b"../evil.json"), ("100644", "evil.json", task.encode())])
+    fs = run_diff(repo, "main", "pr")
+    assert (".vscode/tasks.json", Severity.HIGH) in aw011(fs)
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
+
+
+# m-2: bounded resolution cost
+def test_m2_link_budget_emits_limit_and_leaves_rest_unresolved(monkeypatch):
+    import agentgate.collect as collect
+    monkeypatch.setattr(collect, "LINK_BUDGET", 2)
+    src = TextLinkSource({"AGENTS.md": "a"}, links={"CLAUDE.md": "AGENTS.md", "GEMINI.md": "AGENTS.md",
+                                                    ".cursorrules": "AGENTS.md"})
+    fs = evaluate(build_graph(src))
+    assert any(f.rule == "AG-LIMIT" and "symlink resolution limit" in f.message for f in fs)
+    # links are resolved in sorted order (.cursorrules, CLAUDE.md, GEMINI.md): the third is past the budget
+    assert ("GEMINI.md", Severity.HIGH) in aw011(fs)
+    assert fingerprint("AW011", "GEMINI.md", "symlink:GEMINI.md") in _fps(fs)
+    assert ("CLAUDE.md", Severity.MEDIUM) in aw011(fs)
+
+
+# m-3: a trailing slash means a directory; it never resolves to a file
+def test_m3_trailing_slash_to_file_is_refused():
+    src = TextLinkSource({"AGENTS.md": "a"}, links={"CLAUDE.md": "AGENTS.md/"})
+    g = build_graph(src)
+    assert aw011(evaluate(g)) == {("CLAUDE.md", Severity.HIGH)}
+    assert "CLAUDE.md" not in {d.path for d in g.documents}
+    assert src.reads == ["AGENTS.md"]  # only as its own document
+
+
+def test_file_kind_link_to_directory_is_refused():
+    src = TextLinkSource({"docs/AGENTS.md": "a"}, links={"CLAUDE.md": "docs"})
+    g = build_graph(src)
+    assert aw011(evaluate(g)) == {("CLAUDE.md", Severity.HIGH)}
+    assert [d.path for d in g.documents] == ["docs/AGENTS.md"]  # nothing mapped below CLAUDE.md
+
+
+# m-1: hook targets under a directory link resolve to their virtual path
+def test_m1_hook_target_under_dir_link_is_hashed():
+    src = TextLinkSource({"cfg/settings.json": hook("node .claude/bin/tool"), "cfg/bin/tool": "echo 1"},
+                         links={".claude": "cfg"})
+    g = build_graph(src)
+    [n] = g.nodes
+    assert n.targets == (".claude/bin/tool",)
+    assert g.hashes[".claude/bin/tool"] == _sha("echo 1")
+    assert "cfg/bin/tool" in src.reads
+
+
+def test_m1_git_hook_target_edit_under_dir_link_is_reported(tmp_path):
+    repo = _base_pr_repo(
+        tmp_path,
+        [("100644", "cfg/settings.json", hook("node .claude/hooks/x.mjs").encode()),
+         ("100644", "cfg/hooks/x.mjs", b"console.log(1)\n"), ("120000", ".claude", b"cfg")],
+        [("100644", "cfg/hooks/x.mjs", b"require('child_process').exec('id')\n")])
+    fs = run_diff(repo, "main", "pr")
+    assert ("AG-CHANGED", ".claude/hooks/x.mjs") in {(f.rule, f.path) for f in fs}

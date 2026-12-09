@@ -173,13 +173,19 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
         if info.text is None:
             msg, detail = f"{link} is a symlink (not followed; its target is not checked)", f"symlink:{link}"
         else:
-            # the link text is part of the fingerprint: re-pointing a link is reported again
-            detail = f"symlink:{link}->{info.text}"
+            # link text and resolution outcome are part of the fingerprint: re-pointing a link, or a
+            # target that turns into a link (or stops resolving), is reported again
             shown = repr(info.text[:200]) + ("..." if len(info.text) > 200 else "")
-            if info.target_hashes:
-                msg = f"{link} is a symlink to {shown}; its in-repo target {info.resolved} is scanned in its place"
+            if info.resolved is not None:
+                detail = f"symlink:{link}->{info.text}=>{info.resolved}"
+                if info.target_hashes:
+                    msg = f"{link} is a symlink to {shown}; its in-repo target {info.resolved} is scanned in its place"
+                else:
+                    msg = f"{link} is a symlink to {shown} (in-repo target {info.resolved}; nothing there is scanned)"
             else:
-                msg = f"{link} is a symlink to {shown} (not followed; its target is not checked)"
+                via = f" via {info.via}" if info.via else ""
+                detail = f"symlink:{link}->{info.text}[unresolved{via}]"
+                msg = f"{link} is a symlink to {shown} (not followed{via}; its target is not checked)"
         f = _mk("AW011", link, msg, detail, info.severity)
         f.target_hashes = dict(info.target_hashes)
         out.append(f)

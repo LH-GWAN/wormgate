@@ -78,7 +78,8 @@ class Link:
     """A reported symlink: its link text and what in-repo resolution (one hop) found."""
     text: str | None  # None: the source cannot report link text
     severity: Severity
-    resolved: str | None = None  # in-repo file or directory the link points to, if resolved
+    resolved: str | None = None  # in-repo file or directory ("." = root) the link points to, if resolved
+    via: str | None = None  # unresolved: the link ("path->text") or entry that blocked resolution
     # resolved file content scanned through the link: real path -> sha256 (content hash)
     target_hashes: dict[str, str] = field(default_factory=dict)
 

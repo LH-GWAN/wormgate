@@ -29,6 +29,8 @@ _CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "ote
 _OS_BLOCKS = ("windows", "osx", "linux")
 # a resolved symlink of these kinds is AW011 MEDIUM unless it is in a tool folder or a node target
 _MEDIUM_LINK_KINDS = frozenset({"instruction", "package_json"})
+# link texts read per source; past it, links stay unresolved and AG-LIMIT is reported
+LINK_BUDGET = 256
 
 
 def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> Finding:
@@ -280,49 +282,112 @@ def build_graph(source: FileSource) -> Graph:
     def plain(p: str) -> bool:
         return not source.is_symlink(p) and not (is_gitlink is not None and is_gitlink(p))
 
-    def link_text(p: str) -> str | None:
-        return readlink(p) if readlink is not None else None
+    budget = [LINK_BUDGET]
+    over_limit = [False]
 
-    # one-hop in-repo resolution: a file link is read in place of the link, a directory link maps
-    # the config files under its target to virtual paths below the link; nested links are never followed
-    by_lower = sorted((p.lower(), p) for p in all_paths)
-    lowers = [lp for lp, _ in by_lower]
+    def link_text(p: str) -> str | None:
+        if readlink is None:
+            return None
+        if budget[0] <= 0:
+            over_limit[0] = True
+            return None
+        budget[0] -= 1
+        return readlink(p)
+
+    # Resolution is exact or refused. Exact-case path matches only; a case variant of the target, a
+    # missing or non-directory intermediate, or a link/submodule anywhere on the way is refused.
+    exact = set(all_paths)
+    sorted_paths = sorted(all_paths)
+    lower_count: dict[str, int] = {}
+    dir_spell: dict[str, set[str]] = {}  # lowercase directory -> its spellings in the source
+    for p in all_paths:
+        lower_count[p.lower()] = lower_count.get(p.lower(), 0) + 1
+        i = p.find("/")
+        while i != -1:
+            dir_spell.setdefault(p[:i].lower(), set()).add(p[:i])
+            i = p.find("/", i + 1)
+
+    def unique_dir(d: str) -> bool:
+        return dir_spell.get(d.lower()) == {d} and d.lower() not in lower_count
+
+    def resolve(link: str, text: str) -> tuple[str | None, str | None, str | None]:
+        """("file" | "dir", exact real path ("" = repo root), None) or (None, None, blocking entry)."""
+        if _link_target(link, text) is None:
+            return None, None, None
+        stack = link.split("/")[:-1]
+        comps = [c for c in text.split("/") if c not in ("", ".")]
+        for i, c in enumerate(comps):
+            if c == "..":
+                if not stack:
+                    return None, None, None
+                stack.pop()
+                continue
+            stack.append(c)
+            if i == len(comps) - 1:
+                break
+            cur = "/".join(stack)
+            if cur in exact:  # a symlink, submodule or file used as a directory
+                return None, None, cur
+            if not unique_dir(cur):  # missing, or ambiguous by case
+                return None, None, None
+        r = "/".join(stack)
+        if r in exact:
+            if text.endswith("/") or lower_count[r.lower()] > 1 or r.lower() in dir_spell:
+                return None, None, None
+            if not plain(r):  # chained link or submodule
+                return None, None, r
+            return "file", r, None
+        if r == "" or unique_dir(r):
+            return "dir", r, None
+        return None, None, None
+
+    # one hop: a file link is read in place of the link; a tool-folder directory link maps the files
+    # under its target to virtual paths below the link. Links and submodules inside it are reported.
     links: dict[str, Link] = {}
+    nested: dict[str, Link] = {}
     owner: dict[str, str] = {}  # document path read through a link -> that link
+    virtual_real: dict[str, str] = {}  # virtual path below a directory link -> real path
     items: list[tuple[str, str, str | None]] = []  # (document path, kind, path to read; None: skip)
     for link in sorted(symlinks):
         info = links[link] = Link(link_text(link), Severity.HIGH)
-        r = _link_target(link, info.text)
-        if r is None:
+        if info.text is None:
             continue
-        real = paths.get(r.lower())
-        if real is not None:
-            if plain(real):
-                info.resolved = real
-                if link in kinds:
-                    owner[link] = link
-                    items.append((link, kinds[link], real))
+        kind, real, blocker = resolve(link, info.text)
+        if kind is None:
+            if blocker is not None:
+                bt = link_text(blocker) if source.is_symlink(blocker) else None
+                info.via = blocker if bt is None else f"{blocker}->{bt}"
             continue
-        prefix = "" if r == "." else r.lower() + "/"
-        start = bisect.bisect_left(lowers, prefix)
-        under = []
-        for lp, p in by_lower[start:]:
-            if not lp.startswith(prefix):
+        if kind == "file":
+            info.resolved = real
+            if link in kinds:
+                owner[link] = link
+                items.append((link, kinds[link], real))
+            continue
+        if classify(link) is not None:  # a config or instruction path cannot be a directory
+            continue
+        info.resolved = real or "."
+        prefix = real + "/" if real else ""
+        for p in sorted_paths[bisect.bisect_left(sorted_paths, prefix):]:
+            if not p.startswith(prefix):
                 break
-            under.append(p)
-        if not under:
-            continue
-        info.resolved = under[0][:len(prefix) - 1] if prefix else "."
-        for p in under:
-            if len(items) > MAX_FILES:  # the cap below reports AG-LIMIT; stop mapping early
-                break
-            if not plain(p):
-                continue
             virtual = f"{link}/{p[len(prefix):]}"
+            if not plain(p):
+                if source.is_symlink(p):
+                    nested[virtual] = Link(link_text(p), Severity.HIGH)
+                else:
+                    gitlinks.add(virtual)
+                continue
+            if len(virtual_real) >= MAX_FILES:
+                over_limit[0] = True
+                break
+            virtual_real[virtual] = p
             k = classify(virtual)
             if k:
                 owner[virtual] = link
                 items.append((virtual, k, p))
+    symlinks.update(nested)
+    links.update(nested)
     items += [(p, k, None if p in symlinks else p) for p, k in discovered if p not in owner]
     items.sort()
     if len(items) > MAX_FILES:
@@ -374,10 +439,14 @@ def build_graph(source: FileSource) -> Graph:
     for d in documents:
         nodes.extend(_nodes_for(d.path, d.kind, d.data, pkg_scripts))
 
+    # node targets also resolve to files under a directory link (read from their real path)
+    ref_paths = dict(paths)
+    for v in virtual_real:
+        ref_paths.setdefault(v.lower(), v)
     final: list[Node] = []
     seen: set[str] = set()
     for n in nodes:
-        targets = tuple(repo_refs(n.command, paths))
+        targets = tuple(repo_refs(n.command, ref_paths))
         final.append(replace(n, targets=targets))
         for t in targets:
             if t in hashes or t in symlinks or t in seen:
@@ -388,7 +457,7 @@ def build_graph(source: FileSource) -> Graph:
                 links[t] = Link(link_text(t), Severity.HIGH)  # node targets are never followed
                 continue
             try:
-                raw = source.read(t)
+                raw = source.read(virtual_real.get(t, t))
             except (OSError, GitError) as e:
                 findings.append(_finding("AG-PARSE", Severity.HIGH, t, f"cannot read file: {e}", "read"))
                 continue
@@ -408,6 +477,11 @@ def build_graph(source: FileSource) -> Graph:
         if (kinds.get(link) in _MEDIUM_LINK_KINDS and info.target_hashes and not in_tool_dir(link)
                 and link.lower() not in targeted):
             info.severity = Severity.MEDIUM
+    if over_limit[0]:
+        findings.append(_finding(
+            "AG-LIMIT", Severity.HIGH, ".",
+            f"symlink resolution limit: more than {LINK_BUDGET} symlinks or {MAX_FILES} files under "
+            "symlinked folders; the rest were not resolved", "symlink-limit"))
 
     return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes,
                  target_texts, links)

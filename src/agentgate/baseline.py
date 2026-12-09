@@ -1,0 +1,109 @@
+"""Approval baselines: suppress approved findings, re-flag when approved targets change."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from .git import GitError
+from .model import Finding, Graph, Severity, fingerprint
+from .parsers import ParseError, decode, parse_toml
+from .sources import FileSource
+
+BASELINE_PATH = ".agentgate/baseline.toml"
+
+
+@dataclass
+class Entry:
+    fingerprint: str
+    rule: str
+    path: str
+    target_hashes: dict[str, str]
+    reason: str
+    approver: str
+
+
+def _is_str_map(v: object) -> bool:
+    return isinstance(v, dict) and all(isinstance(k, str) and isinstance(x, str) for k, x in v.items())
+
+
+def load_baseline(source: FileSource) -> dict[str, Entry]:
+    if BASELINE_PATH.lower() not in {p.lower() for p in source.paths()}:
+        return {}
+    if source.is_symlink(BASELINE_PATH):
+        raise ParseError(f"{BASELINE_PATH} is a symlink; refusing to follow it")
+    try:
+        text = decode(source.read(BASELINE_PATH))
+    except (OSError, GitError) as e:
+        raise ParseError(f"cannot read {BASELINE_PATH}: {e}") from e
+    data = parse_toml(text)
+    items = data.get("suppress", [])
+    if not isinstance(items, list):
+        raise ParseError(f"{BASELINE_PATH}: 'suppress' must be an array of tables")
+    out: dict[str, Entry] = {}
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ParseError(f"{BASELINE_PATH}: suppress entry {i} is not a table")
+        for k in ("fingerprint", "rule", "path", "reason", "approver"):
+            if not isinstance(it.get(k), str):
+                raise ParseError(f"{BASELINE_PATH}: suppress entry {i}: '{k}' must be a string")
+        th = it.get("target_hashes", {})
+        if not _is_str_map(th):
+            raise ParseError(f"{BASELINE_PATH}: suppress entry {i}: 'target_hashes' must map strings to strings")
+        out[it["fingerprint"]] = Entry(it["fingerprint"], it["rule"], it["path"], dict(th),
+                                       it["reason"], it["approver"])
+    return out
+
+
+def _q(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:
+    lines = ["# agentgate baseline: approved findings.",
+             "# An approved finding is re-flagged (AG-CHANGED) when its target file content changes.", ""]
+    seen: set[str] = set()
+    for f in findings:
+        if f.fingerprint in seen:
+            continue
+        seen.add(f.fingerprint)
+        th = ", ".join(f"{_q(k)} = {_q(v)}" for k, v in f.target_hashes.items())
+        lines += [
+            "[[suppress]]",
+            f"fingerprint = {_q(f.fingerprint)}",
+            f"rule = {_q(f.rule)}",
+            f"path = {_q(f.path)}",
+            f"target_hashes = {{ {th} }}" if th else "target_hashes = {}",
+            f"reason = {_q(reason)}",
+            f"approver = {_q(approver)}",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+def apply_baseline(findings: list[Finding], baseline: dict[str, Entry], graph: Graph,
+                   check_content: bool) -> list[Finding]:
+    remaining = [f for f in findings if f.fingerprint not in baseline]
+    if not check_content:
+        return sorted(remaining, key=_key)
+    changed: dict[str, Finding] = {}
+    for f in findings:
+        entry = baseline.get(f.fingerprint)
+        if entry is None:
+            continue
+        for t, old in entry.target_hashes.items():
+            new = graph.hashes.get(t, "")
+            if new == old:
+                continue
+            fp = fingerprint("AG-CHANGED", t, new)
+            if fp in changed:
+                continue
+            high = any(r.severity == Severity.HIGH and r.path.lower() == t.lower() for r in remaining)
+            changed[fp] = Finding(
+                "AG-CHANGED", Severity.HIGH if high else Severity.MEDIUM, t,
+                f"approved {entry.rule} target {t} changed since approval", fp,
+                None, {t: new} if new else {})
+    return sorted([*remaining, *changed.values()], key=_key)
+
+
+def _key(f: Finding):
+    return (-f.severity, f.path.lower(), f.rule, f.fingerprint)

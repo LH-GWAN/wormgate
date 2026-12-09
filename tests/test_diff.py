@@ -125,3 +125,10 @@ def test_index_mode(tmp_path):
     git(repo, "add", "-A")
     f = rules(run_diff(repo, "HEAD", use_index=True))
     assert ("AW001", "MEDIUM") in f
+
+
+def test_dangling_hook_target_added_is_reported(tmp_path):
+    repo = base_and_pr(tmp_path, {".claude/settings.json": hook("node .claude/x.mjs")},
+                       {".claude/x.mjs": "//benign"})
+    [f] = run_diff(repo, "main", "pr")
+    assert (f.rule, f.severity.name, f.path) == ("AG-CHANGED", "MEDIUM", ".claude/x.mjs")

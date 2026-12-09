@@ -57,12 +57,9 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
     base_nodes = {n.id: n for n in base_g.nodes}
     changed: dict[str, Finding] = {}
     for n in head_g.nodes:
-        bn = base_nodes.get(n.id)
-        if bn is None:
+        if n.id not in base_nodes:
             continue
         for t in n.targets:
-            if t not in bn.targets:
-                continue
             old = base_g.hashes.get(t, "")
             new = head_g.hashes.get(t, "")
             if old == new:

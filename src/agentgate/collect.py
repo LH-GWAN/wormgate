@@ -1,0 +1,197 @@
+"""Load discovered documents and build the execution-surface graph."""
+from __future__ import annotations
+
+import hashlib
+
+from .command import join_command, repo_refs
+from .discover import discover
+from .model import Document, Finding, Graph, Node, Severity, fingerprint
+from .parsers import (
+    CONFIG_LIMIT,
+    MAX_FILES,
+    SCRIPT_LIMIT,
+    ParseError,
+    decode,
+    parse_dotenv,
+    parse_jsonc,
+    parse_toml,
+)
+from .sources import FileSource
+
+_JSON_KINDS = {"claude_settings", "vscode_tasks", "vscode_settings", "mcp_json", "vscode_mcp", "package_json"}
+_CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
+_OS_BLOCKS = ("windows", "osx", "linux")
+
+
+def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> Finding:
+    return Finding(rule, sev, path, message, fingerprint(rule, path, detail))
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _cmd(entry: dict) -> str | None:
+    c = entry.get("command")
+    if not isinstance(c, str) or not c:
+        return None
+    args = entry.get("args")
+    if isinstance(args, list):
+        return join_command(c, [a if isinstance(a, str) else str(a) for a in args])
+    return c
+
+
+def _claude_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
+    out = []
+    hooks = data.get("hooks")
+    if isinstance(hooks, dict):
+        for event, groups in hooks.items():
+            if not isinstance(groups, list):
+                continue
+            for i, group in enumerate(groups):
+                inner = group.get("hooks") if isinstance(group, dict) else None
+                if not isinstance(inner, list):
+                    continue
+                for j, h in enumerate(inner):
+                    if not isinstance(h, dict) or h.get("type") != "command":
+                        continue
+                    c = h.get("command")
+                    if isinstance(c, str) and c:
+                        out.append((Node("trigger", "claude", path, f"hooks.{event}[{i}].hooks[{j}]", c, event), ""))
+    for key in _CLAUDE_HELPERS:
+        v = data.get(key)
+        if isinstance(v, str) and v:
+            out.append((Node("helper", "claude", path, key, v, key), ""))
+    return out
+
+
+def _task_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
+    out = []
+    tasks = data.get("tasks")
+    if not isinstance(tasks, list):
+        return out
+    for i, t in enumerate(tasks):
+        if not isinstance(t, dict):
+            continue
+        ro = t.get("runOptions")
+        if not isinstance(ro, dict) or ro.get("runOn") != "folderOpen":
+            continue
+        c = _cmd(t)
+        if c:
+            out.append((Node("trigger", "vscode", path, f"tasks[{i}]", c, "folderOpen"), ""))
+        for osn in _OS_BLOCKS:
+            blk = t.get(osn)
+            if isinstance(blk, dict):
+                c = _cmd(blk)
+                if c:
+                    out.append((Node("trigger", "vscode", path, f"tasks[{i}].{osn}", c, "folderOpen"), ""))
+    return out
+
+
+def _mcp_nodes(path: str, data: dict, root: str, tool: str) -> list[tuple[Node, str]]:
+    out = []
+    servers = data.get(root)
+    if not isinstance(servers, dict):
+        return out
+    for name, srv in servers.items():
+        if not isinstance(srv, dict):
+            continue
+        c = _cmd(srv)
+        if c:
+            out.append((Node("mcp", tool, path, f"{root}.{name}", c, "mcp"), ""))
+        h = srv.get("headersHelper")
+        if isinstance(h, str) and h:
+            out.append((Node("helper", tool, path, f"{root}.{name}.headersHelper", h, "headersHelper"), ""))
+    return out
+
+
+def _nodes_for(path: str, kind: str, data: object) -> list[Node]:
+    if not isinstance(data, dict):
+        return []
+    if kind == "claude_settings":
+        found = _claude_nodes(path, data)
+    elif kind == "vscode_tasks":
+        found = _task_nodes(path, data)
+    elif kind == "mcp_json":
+        found = _mcp_nodes(path, data, "mcpServers", "mcp")
+    elif kind == "vscode_mcp":
+        found = _mcp_nodes(path, data, "servers", "mcp")
+    elif kind == "codex_config":
+        found = _mcp_nodes(path, data, "mcp_servers", "codex")
+    else:
+        found = []
+    return [n for n, _ in found]
+
+
+def build_graph(source: FileSource) -> Graph:
+    all_paths = list(source.paths())
+    paths = {p.lower(): p for p in all_paths}
+    discovered = sorted(discover(source))
+    findings: list[Finding] = []
+    if len(discovered) > MAX_FILES:
+        findings.append(_finding(
+            "AG-LIMIT", Severity.HIGH, ".",
+            f"too many candidate files ({len(discovered)} > {MAX_FILES}); only the first {MAX_FILES} were analysed",
+            "limit"))
+        discovered = discovered[:MAX_FILES]
+
+    documents: list[Document] = []
+    nodes: list[Node] = []
+    hashes: dict[str, str] = {}
+    symlinks: set[str] = set()
+    if ".claude" in paths.values() and source.is_symlink(".claude"):
+        symlinks.add(".claude")
+
+    for path, kind in discovered:
+        if source.is_symlink(path):
+            symlinks.add(path)
+            continue
+        raw = source.read(path)
+        limit = SCRIPT_LIMIT if kind == "config_script" else CONFIG_LIMIT
+        if len(raw) > limit:
+            findings.append(_finding("AG-LIMIT", Severity.HIGH, path,
+                                     f"file exceeds size limit of {limit} bytes", "limit"))
+            continue
+        hashes[path] = _sha(raw)
+        try:
+            text = decode(raw)
+            dups: list[str] = []
+            if kind in _JSON_KINDS:
+                data, dups = parse_jsonc(text)
+            elif kind == "codex_config":
+                data = parse_toml(text)
+            elif kind == "dotenv":
+                data = parse_dotenv(text)
+            else:
+                data = text
+        except ParseError as e:
+            findings.append(_finding("AG-PARSE", Severity.HIGH, path, f"cannot parse: {e}", "parse"))
+            continue
+        for d in dups:
+            findings.append(_finding("AG-DUPKEY", Severity.MEDIUM, path, f"duplicate key: {d}", d))
+        documents.append(Document(path, kind, data, raw))
+        nodes.extend(_nodes_for(path, kind, data))
+
+    final: list[Node] = []
+    seen: set[str] = set()
+    for n in nodes:
+        targets = tuple(repo_refs(n.command, paths))
+        final.append(Node(n.kind, n.tool, n.path, n.key_path, n.command, n.event, targets))
+        for t in targets:
+            if t in hashes or t in symlinks or t in seen:
+                continue
+            seen.add(t)
+            if source.is_symlink(t):
+                symlinks.add(t)
+                continue
+            try:
+                raw = source.read(t)
+            except OSError:
+                continue
+            if len(raw) > SCRIPT_LIMIT:
+                findings.append(_finding("AG-LIMIT", Severity.HIGH, t,
+                                         f"file exceeds size limit of {SCRIPT_LIMIT} bytes", "limit"))
+                continue
+            hashes[t] = _sha(raw)
+
+    return Graph(source.name, documents, final, findings, hashes, symlinks, paths)

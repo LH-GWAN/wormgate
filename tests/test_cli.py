@@ -136,3 +136,15 @@ def test_cli_baseline_update_skips_parse_and_limit(tmp_path, capsys):
     assert "skipped 1" in out and "AG-PARSE" in out
     assert "AG-PARSE" not in (tmp_path / BASELINE_PATH).read_text(encoding="utf-8")
     assert main(["scan", str(tmp_path)]) == 1
+
+
+def test_cli_baseline_update_preserves_reason_and_approver(tmp_path):
+    import tomllib
+    write_tree(tmp_path, SAME)
+    assert main(["baseline", "update", str(tmp_path), "--reason", "old", "--approver", "alice"]) == 0
+    write_tree(tmp_path, {".claude/settings.json": json.dumps({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": "node .claude/x.mjs"}, {"type": "command", "command": "echo new"}]}]}})})
+    assert main(["baseline", "update", str(tmp_path), "--reason", "new", "--approver", "bob"]) == 0
+    entries = tomllib.loads((tmp_path / BASELINE_PATH).read_text(encoding="utf-8"))["suppress"]
+    got = {(e["reason"], e["approver"]) for e in entries}
+    assert got == {("old", "alice"), ("new", "bob")}

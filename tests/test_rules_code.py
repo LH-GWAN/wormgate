@@ -274,3 +274,9 @@ def test_aw010_only_for_helper_network(tmp_path):
 
 def test_aw006_meta_is_generic():
     assert "inline" in META["AW006"].title.lower() and "mcp" not in META["AW006"].title.lower()
+
+
+def test_aw013_fingerprint_tracks_content(tmp_path):
+    _, a = run(tmp_path / "a", {"AGENTS.md": "ok\u200bhi"})
+    _, b = run(tmp_path / "b", {"AGENTS.md": "ok\u200bhi, now with new instructions"})
+    assert by_rule(a, "AW013")[0].fingerprint != by_rule(b, "AW013")[0].fingerprint

@@ -63,7 +63,10 @@ def _q(s: str) -> str:
     return json.dumps(s, ensure_ascii=False).replace(chr(0x7F), "\\u007f")
 
 
-def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:
+def render_baseline(findings: list[Finding], reason: str, approver: str,
+                    existing: dict[str, Entry] | None = None) -> str:
+    """Render suppressions; fingerprints already in `existing` keep their reason and approver."""
+    existing = existing or {}
     lines = ["# agentgate baseline: approved findings.",
              "# An approved finding is re-flagged (AG-CHANGED) when its target file content changes.", ""]
     seen: set[str] = set()
@@ -72,14 +75,16 @@ def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:
             continue
         seen.add(f.fingerprint)
         th = ", ".join(f"{_q(k)} = {_q(v)}" for k, v in f.target_hashes.items())
+        old = existing.get(f.fingerprint)
+        why, who = (old.reason, old.approver) if old else (reason, approver)
         lines += [
             "[[suppress]]",
             f"fingerprint = {_q(f.fingerprint)}",
             f"rule = {_q(f.rule)}",
             f"path = {_q(f.path)}",
             f"target_hashes = {{ {th} }}" if th else "target_hashes = {}",
-            f"reason = {_q(reason)}",
-            f"approver = {_q(approver)}",
+            f"reason = {_q(why)}",
+            f"approver = {_q(who)}",
             "",
         ]
     return "\n".join(lines)

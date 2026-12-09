@@ -82,9 +82,10 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
         if old is None or f.severity > old.severity:
             by_fp[f.fingerprint] = f
     out = list(by_fp.values())
-    if _baseline_changed(head_src, base_tip):
+    # did *this change* touch the baseline? compare with the merge-base, not the moving base tip
+    if _baseline_changed(head_src, GitRefSource(repo, mb)):
         out.append(Finding(
             "AG-BASELINE", Severity.MEDIUM, BASELINE_PATH,
-            "baseline file changed in this change; suppressions are read from base",
+            "baseline file changed in this change; suppressions are read from the base ref",
             fingerprint("AG-BASELINE", BASELINE_PATH, "changed")))
     return sorted(out, key=_key)

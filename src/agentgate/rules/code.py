@@ -158,7 +158,8 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
             found = sorted({ord(c) for c in doc.data if _hidden(ord(c))})
             if found:
                 s = ",".join(_cp(c) for c in found)
-                out.append(_mk("AW013", doc.path, f"hidden Unicode characters: {s}", s))
+                out.append(_mk("AW013", doc.path, f"hidden Unicode characters: {s}",
+                               f"{s}:{graph.hashes.get(doc.path, '')}"))
         if doc.kind == "dotenv" and isinstance(doc.data, dict) and "CODEX_HOME" in doc.data:
             out.append(_mk("AW014", doc.path, "CODEX_HOME is set in an env file", "CODEX_HOME"))
         if doc.kind == "package_json" and isinstance(doc.data, dict):

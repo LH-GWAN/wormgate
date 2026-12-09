@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .allrefs import run_all_refs
-from .baseline import BASELINE_PATH, UNSUPPRESSIBLE, render_baseline
+from .baseline import BASELINE_PATH, UNSUPPRESSIBLE, load_baseline, render_baseline
 from .diff import run_diff
 from .git import GitError
 from .model import Finding, Severity
@@ -79,9 +79,11 @@ def _baseline_update(args: argparse.Namespace) -> int:
     for p in (adir, target):
         if os.path.islink(p):
             raise GitError(f"{p} is a symlink; refusing to write through it")
-    findings = run_scan(WorktreeSource(root), use_baseline=False)
+    src = WorktreeSource(root)
+    existing = load_baseline(src)  # a corrupt existing baseline is an error (exit 2), not silently dropped
+    findings = run_scan(src, use_baseline=False)
     try:
-        text = render_baseline(findings, args.reason, args.approver)
+        text = render_baseline(findings, args.reason, args.approver, existing)
     except ValueError as e:
         raise GitError(str(e)) from e
     adir.mkdir(exist_ok=True)

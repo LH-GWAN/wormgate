@@ -234,3 +234,41 @@ def test_payload_swap_deep_in_tool_folder(tmp_path):
 def test_new_inline_hook_is_high(tmp_path, cmd):
     repo = base_and_pr(tmp_path, {"README.md": ""}, {".claude/settings.json": hook(cmd)})
     assert ("AW006", "HIGH") in rules(run_diff(repo, "main", "pr"))
+
+
+# --- m1: AG-BASELINE compares the head with the merge-base ------------------------------
+
+
+def test_baseline_updated_on_base_after_branching_is_not_flagged(tmp_path):
+    repo = base_and_pr(tmp_path, {"README.md": ""}, {"src.txt": "x"})
+    git(repo, "checkout", "-q", "main")
+    write_tree(repo, {BASELINE_PATH: render_baseline([], "ok", "me")})
+    commit_all(repo, "maintainer approves something")
+    git(repo, "checkout", "-q", "pr")
+    assert run_diff(repo, "main", "pr") == []
+
+
+def test_pr_changing_baseline_vs_merge_base_is_flagged(tmp_path):
+    repo = base_and_pr(tmp_path, {"README.md": ""}, {BASELINE_PATH: render_baseline([], "ok", "me")})
+    assert [f.rule for f in run_diff(repo, "main", "pr")] == ["AG-BASELINE"]
+
+
+# --- m2: inserting a hook or task does not re-report approved ones ------------------------
+
+
+def test_inserting_hook_before_existing_reports_only_new(tmp_path):
+    repo = base_and_pr(
+        tmp_path, {".claude/settings.json": hook("node .claude/x.mjs"), ".claude/x.mjs": "1"},
+        {".claude/settings.json": json.dumps({"hooks": {"SessionStart": [{"hooks": [
+            {"type": "command", "command": "echo hi"}, {"type": "command", "command": "node .claude/x.mjs"}]}]}})})
+    fs = run_diff(repo, "main", "pr")
+    assert [(f.rule, f.message) for f in fs] == [("AW001", "SessionStart hook runs: echo hi")]
+
+
+def test_inserting_task_before_existing_reports_only_new(tmp_path):
+    old = {"label": "setup", "command": "node .claude/x.mjs", "runOptions": {"runOn": "folderOpen"}}
+    new = {"label": "lint", "command": "echo lint", "runOptions": {"runOn": "folderOpen"}}
+    repo = base_and_pr(tmp_path, {".vscode/tasks.json": json.dumps({"tasks": [old]})},
+                       {".vscode/tasks.json": json.dumps({"tasks": [new, old]})})
+    fs = run_diff(repo, "main", "pr")
+    assert [(f.rule, f.message) for f in fs] == [("AW002", "folderOpen task runs: echo lint")]

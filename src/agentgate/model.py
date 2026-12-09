@@ -43,10 +43,13 @@ class Node:
     command: str
     event: str
     targets: tuple[str, ...] = ()
+    # key path used for the node id, without positional indices (hooks.<Event>, tasks:<label>);
+    # empty means key_path. Inserting a hook or task must not change the ids of the others.
+    id_key: str = ""
 
     @property
     def id(self) -> str:
-        return node_id(self.tool, self.path, self.key_path, self.command)
+        return node_id(self.tool, self.path, self.id_key or self.key_path, self.command)
 
 
 @dataclass

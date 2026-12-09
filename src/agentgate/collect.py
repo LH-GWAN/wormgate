@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 import posixpath
 import shlex
 
@@ -65,7 +66,8 @@ def _claude_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
                         continue
                     c = h.get("command")
                     if isinstance(c, str) and c:
-                        out.append((Node("trigger", "claude", path, f"hooks.{event}[{i}].hooks[{j}]", c, event), ""))
+                        out.append((Node("trigger", "claude", path, f"hooks.{event}[{i}].hooks[{j}]", c, event,
+                                         id_key=f"hooks.{event}"), ""))
     sl = data.get("statusLine")
     if isinstance(sl, dict) and isinstance(sl.get("command"), str) and sl["command"]:
         out.append((Node("trigger", "claude", path, "statusLine", sl["command"], "statusLine"), ""))
@@ -161,16 +163,17 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
         if isinstance(label, str):
             by_label.setdefault(label, []).append(j)
 
-    def emit(t: dict, key: str, always: bool) -> None:
+    def emit(t: dict, key: str, idk: str, always: bool) -> None:
         c = command_of(t)
         if c or always:
-            out.append((Node("trigger", "vscode", path, key, c, "folderOpen"), ""))
+            out.append((Node("trigger", "vscode", path, key, c, "folderOpen", id_key=idk), ""))
         for osn in _OS_BLOCKS:
             blk = t.get(osn)
             if isinstance(blk, dict):
                 oc = command_of({**t, **blk})
                 if oc and oc != c:
-                    out.append((Node("trigger", "vscode", path, f"{key}.{osn}", oc, "folderOpen"), ""))
+                    out.append((Node("trigger", "vscode", path, f"{key}.{osn}", oc, "folderOpen",
+                                     id_key=f"{idk}.{osn}"), ""))
 
     for i, t in enumerate(tasks):
         if not isinstance(t, dict):
@@ -178,7 +181,8 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
         ro = t.get("runOptions")
         if not isinstance(ro, dict) or ro.get("runOn") != "folderOpen":
             continue
-        emit(t, f"tasks[{i}]", always=True)
+        root_id = f"tasks:{t['label']}" if isinstance(t.get("label"), str) else f"tasks:{i}"
+        emit(t, f"tasks[{i}]", root_id, always=True)
         seen: set[str] = set()
         stack = [(d, 1) for d in reversed(_task_deps(t))]
         while stack:
@@ -187,12 +191,13 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
                 continue
             seen.add(label)
             key = f"tasks[{i}].dependsOn:{label}"
+            idk = f"{root_id}.dependsOn:{label}"
             idx = by_label.get(label, [])
             if not idx and label.startswith("npm: "):
                 c = _npm_command(label[5:], pkg_scripts.get((ws + "package.json").lower()))
-                out.append((Node("trigger", "vscode", path, key, c, "folderOpen"), ""))
+                out.append((Node("trigger", "vscode", path, key, c, "folderOpen", id_key=idk), ""))
             for j in idx:
-                emit(tasks[j], key, always=False)
+                emit(tasks[j], key, idk, always=False)
                 stack.extend((d, depth + 1) for d in reversed(_task_deps(tasks[j])))
     return out
 
@@ -304,7 +309,7 @@ def build_graph(source: FileSource) -> Graph:
     seen: set[str] = set()
     for n in nodes:
         targets = tuple(repo_refs(n.command, paths))
-        final.append(Node(n.kind, n.tool, n.path, n.key_path, n.command, n.event, targets))
+        final.append(replace(n, targets=targets))
         for t in targets:
             if t in hashes or t in symlinks or t in seen:
                 continue

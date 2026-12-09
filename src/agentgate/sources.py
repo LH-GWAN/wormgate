@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Protocol
 
-from .git import git, is_repo
+from .git import _SHALLOW_HINT, GitError, check_ref, git, is_repo
 
 
 class FileSource(Protocol):
@@ -97,7 +97,7 @@ class _GitTreeSource:
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):
             return b""
-        return git(self.repo, "show", self._show_spec(path))
+        return git(self.repo, "show", "--no-textconv", "--end-of-options", self._show_spec(path))
 
 
 class GitRefSource(_GitTreeSource):
@@ -107,7 +107,11 @@ class GitRefSource(_GitTreeSource):
         self.name = ref
 
     def _list(self) -> dict[str, str]:
-        out = git(self.repo, "ls-tree", "-r", "-z", self.ref)
+        check_ref(self.ref)
+        try:
+            out = git(self.repo, "ls-tree", "-r", "-z", "--end-of-options", self.ref)
+        except GitError:
+            raise GitError(f"unknown revision {self.ref!r} {_SHALLOW_HINT}") from None
         modes: dict[str, str] = {}
         for rec in out.split(b"\0"):
             if not rec:

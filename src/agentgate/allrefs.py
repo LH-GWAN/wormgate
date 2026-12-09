@@ -52,7 +52,11 @@ def run_all_refs(repo: Path, baseline_ref: str | None = None,
 
     by_sha: dict[str, list[str]] = {}
     for r in refs:
-        by_sha.setdefault(resolve(repo, r), []).append(r)
+        try:
+            sha = resolve(repo, r)
+        except GitError:
+            continue  # tag pointing at a tree or blob: nothing to scan
+        by_sha.setdefault(sha, []).append(r)
 
     merged: dict[str, Finding] = {}
     for sha in sorted(by_sha):

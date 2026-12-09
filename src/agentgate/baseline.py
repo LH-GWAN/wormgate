@@ -55,7 +55,10 @@ def load_baseline(source: FileSource) -> dict[str, Entry]:
 
 
 def _q(s: str) -> str:
-    return json.dumps(s, ensure_ascii=False)
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in s):
+        raise ValueError("cannot write lone surrogate code points to a TOML baseline")
+    # json leaves DEL raw, but TOML basic strings forbid it
+    return json.dumps(s, ensure_ascii=False).replace(chr(0x7F), "\\u007f")
 
 
 def render_baseline(findings: list[Finding], reason: str, approver: str) -> str:

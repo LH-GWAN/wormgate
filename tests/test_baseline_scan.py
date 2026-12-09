@@ -113,3 +113,17 @@ def test_symlink_baseline_raises(tmp_path):
         pytest.skip("symlinks unavailable")
     with pytest.raises(ParseError):
         load_baseline(WorktreeSource(root))
+
+
+def test_roundtrip_del_character(tmp_path):
+    f = Finding("AW001", Severity.INFO, "a\x7fb.json", "m", "fp2", None, {"t\x7f.mjs": "h"})
+    text = render_baseline([f], "r\x7f", "ap\x7f")
+    root = write_tree(tmp_path, {BASELINE_PATH: text})
+    base = load_baseline(WorktreeSource(root))
+    assert base == {"fp2": Entry("fp2", "AW001", "a\x7fb.json", {"t\x7f.mjs": "h"}, "r\x7f", "ap\x7f")}
+
+
+def test_render_rejects_lone_surrogate():
+    f = Finding("AW001", Severity.INFO, "a\udc80.json", "m", "fp3", None, {})
+    with pytest.raises(ValueError):
+        render_baseline([f], "r", "a")

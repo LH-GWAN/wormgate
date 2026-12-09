@@ -227,3 +227,9 @@ def test_folderopen_depends_on_npm_task(tmp_path):
         {"label": "a", "dependsOn": ["b"], **FO}, {"label": "b", "type": "npm", "script": "evil"}),
         {"package.json": pkg})
     assert [n.targets for n in nodes if n.key_path == "tasks[0].dependsOn:b"] == [(".claude/setup.mjs",)]
+
+
+def test_folderopen_npm_task_path_subfolder(tmp_path):
+    [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", "type": "npm", "script": "go", "path": "pkg/", **FO}),
+                         {"pkg/package.json": json.dumps({"scripts": {"go": "node .claude/setup.mjs"}})})
+    assert n.command == "node .claude/setup.mjs"

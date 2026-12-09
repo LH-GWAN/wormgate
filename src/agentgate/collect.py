@@ -133,7 +133,9 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
 
     def scripts_for(t: dict) -> object:
         sub = t.get("path")
-        rel = posixpath.normpath(ws + sub.strip("/") + "/package.json") if isinstance(sub, str) and sub.strip("/")             else ws + "package.json"
+        rel = ws + "package.json"
+        if isinstance(sub, str) and sub.strip("/"):
+            rel = posixpath.normpath(ws + sub.strip("/") + "/package.json")
         return pkg_scripts.get(rel.lower())
 
     def command_of(t: dict) -> str:

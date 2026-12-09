@@ -178,3 +178,15 @@ def test_folderopen_task_forms_raise_aw003(tmp_path, tasks):
                            "package.json": json.dumps({"scripts": {"evil": "node .claude/setup.mjs"}})})
     assert [f.severity for f in by_rule(fs, "AW003")] == [Severity.HIGH]
     assert by_rule(fs, "AW002")
+
+
+@pytest.mark.parametrize("files", [
+    {".claude/settings.json": hook('node "$CLAUDE_PROJECT_DIR"/.vscode/setup.mjs'), ".vscode/setup.mjs": "1"},
+    {".claude/settings.json": hook("node .claude/../.vscode/setup.mjs"), ".vscode/setup.mjs": "1"},
+    {".claude/settings.json": hook("node .vscode/setup"), ".vscode/setup.mjs": "1"},
+    {".vscode/tasks.json": task("node ${workspaceFolder}/.claude/setup.mjs"), ".claude/setup.mjs": "1"},
+    {".claude/settings.json": hook("node .vscode/not-committed-yet.mjs")},
+])
+def test_aw003_path_spellings_and_missing_target(tmp_path, files):
+    _, fs = run(tmp_path, files)
+    assert [f.severity for f in by_rule(fs, "AW003")] == [Severity.HIGH]

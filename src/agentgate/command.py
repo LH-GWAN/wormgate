@@ -1,8 +1,11 @@
 """Static inspection of command strings. Nothing here ever executes anything."""
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
+
+from .discover import TOOL_DIRS
 
 _MAX_DEPTH = 4
 
@@ -39,7 +42,7 @@ def tokens(cmd: str) -> list[str]:
         return cmd.split()
 
 
-_SEP_RE = re.compile(r"[;&|()<>`$\s]+")
+_SEP_RE = re.compile(r"[;&|()<>`$=\s]+")
 
 
 def _unquote(s: str) -> str:
@@ -59,19 +62,67 @@ def _candidates(cmd: str, depth: int = 0):
             yield from _candidates(tok, depth + 1)
 
 
-def _normalize(cand: str) -> str:
-    cand = re.sub(r"/{2,}", "/", cand.replace("\\", "/"))
-    while cand.startswith("./"):
-        cand = cand[2:]
+# one leading variable path component: $VAR/, "$VAR"/, ${VAR}/, ${workspaceFolder}/, %VAR%/
+_VAR_PREFIX = re.compile(r"""^["']?(?:\$\{[^}/]*\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%)["']?/""")
+_EXT_FALLBACK = (".js", ".mjs", ".cjs", "/index.js")
+
+
+def _normalize(cand: str) -> str | None:
+    """Repo-relative POSIX form of a path-like token, or None if it points outside the repo."""
+    cand = _VAR_PREFIX.sub("", cand.replace("\\", "/"), count=1)
+    if not cand or cand.startswith("/") or re.match(r"^[A-Za-z]:", cand):
+        return None
+    cand = posixpath.normpath(cand)
+    if cand in (".", "..") or cand.startswith("../"):
+        return None
     return cand
+
+
+def _variants(norm: str) -> list[str]:
+    if posixpath.splitext(norm.rsplit("/", 1)[-1])[1]:
+        return [norm]
+    return [norm, *(norm + e for e in _EXT_FALLBACK)]
+
+
+def _norm_candidates(cmd: str):
+    for cand in _candidates(cmd):
+        norm = _normalize(cand)
+        if norm is not None:
+            yield norm
+
+
+def _resolve(norm: str, paths: dict[str, str]) -> str | None:
+    for v in _variants(norm):
+        orig = paths.get(v.lower())
+        if orig is not None:
+            return orig
+    return None
 
 
 def repo_refs(cmd: str, paths: dict[str, str]) -> list[str]:
     out: list[str] = []
-    for cand in _candidates(cmd):
-        orig = paths.get(_normalize(cand).lower())
+    for norm in _norm_candidates(cmd):
+        orig = _resolve(norm, paths)
         if orig is not None and orig not in out:
             out.append(orig)
+    return out
+
+
+def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
+    """Path-like references into a tool config folder, whether or not the file exists.
+
+    With `paths`, a reference that resolves to an existing file is returned in that file's spelling.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for norm in _norm_candidates(cmd):
+        parts = norm.split("/")
+        if len(parts) < 2 or parts[0].lower() not in TOOL_DIRS:
+            continue
+        ref = (_resolve(norm, paths) if paths else None) or norm
+        if ref.lower() not in seen:
+            seen.add(ref.lower())
+            out.append(ref)
     return out
 
 

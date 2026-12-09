@@ -5,7 +5,8 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from agentgate.command import flags
+from agentgate.command import flags, tool_dir_refs
+from agentgate.discover import TOOL_DIRS
 from agentgate.model import Finding, Graph, Node, Severity, fingerprint
 from agentgate.rules.declarative import META as DECL_META
 from agentgate.rules.declarative import RuleMeta
@@ -35,7 +36,6 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
 
 _ALL_META = {**DECL_META, **META}
 
-_TOOL_DIRS = {".claude", ".vscode", ".cursor", ".codex", ".gemini"}
 _OWNER_DIR = {"claude": ".claude", "vscode": ".vscode"}
 _LONG_LINE = 100_000
 
@@ -104,13 +104,17 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
                 out.append(_node_finding(graph, "AW010", n, f"helper uses network or inline execution: {n.command}"))
         if n.kind == "trigger" and n.tool in _OWNER_DIR:
             owner = _OWNER_DIR[n.tool]
-            for t in n.targets:
+            crossing: dict[str, str] = {}
+            for t in [*n.targets, *tool_dir_refs(n.command, graph.paths)]:
                 first = t.split("/", 1)[0].lower()
-                if first in _TOOL_DIRS and first != owner:
-                    out.append(_node_finding(
-                        graph, "AW003", n,
-                        f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
-                        f"{n.id}:{t}"))
+                if first in TOOL_DIRS and first != owner:
+                    crossing.setdefault(t.lower(), t)
+            for low, t in crossing.items():
+                first = low.split("/", 1)[0]
+                out.append(_node_finding(
+                    graph, "AW003", n,
+                    f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
+                    f"{n.id}:{low}"))
         if "skip_perms" in flags(n.command):
             out.append(_node_finding(graph, "AW015", n, f"command skips permission prompts: {n.command}"))
 

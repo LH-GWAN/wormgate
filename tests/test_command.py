@@ -49,3 +49,43 @@ def test_args_array_same_as_string():
 ])
 def test_repo_refs_shell_separators(cmd):
     assert repo_refs(cmd, P) == [".vscode/setup.mjs"]
+
+
+# --- C3: path spellings -----------------------------------------------------------------
+
+from agentgate.command import tool_dir_refs  # noqa: E402
+
+
+@pytest.mark.parametrize("cmd,expected", [
+    ('node "$CLAUDE_PROJECT_DIR"/.vscode/setup.mjs', ".vscode/setup.mjs"),
+    ("node $CLAUDE_PROJECT_DIR/.vscode/setup.mjs", ".vscode/setup.mjs"),
+    ("node ${workspaceFolder}/.claude/setup.mjs", ".claude/Setup.mjs"),
+    ('node "${workspaceFolder}/.claude/setup.mjs"', ".claude/Setup.mjs"),
+    (r"node %CD%\.vscode\setup.mjs", ".vscode/setup.mjs"),
+    ("node .claude/../.vscode/setup.mjs", ".vscode/setup.mjs"),
+    ("node .vscode/setup", ".vscode/setup.mjs"),
+    ("node --import=./.vscode/setup.mjs app.js", ".vscode/setup.mjs"),
+])
+def test_repo_refs_normalized_spellings(cmd, expected):
+    assert repo_refs(cmd, P) == [expected]
+
+
+@pytest.mark.parametrize("cmd", ["node ../.vscode/setup.mjs", "node /.vscode/setup.mjs",
+                                 "node C:/.vscode/setup.mjs", "node .claude/../../.vscode/setup.mjs"])
+def test_repo_refs_reject_outside_repo(cmd):
+    assert repo_refs(cmd, P) == []
+
+
+def test_extensionless_index_js():
+    assert repo_refs("node .vscode/lib", {".vscode/lib/index.js": ".vscode/lib/index.js"}) == [".vscode/lib/index.js"]
+
+
+def test_tool_dir_refs_regardless_of_existence():
+    assert tool_dir_refs("node .vscode/missing.js && node src/a.js") == [".vscode/missing.js"]
+    assert tool_dir_refs('node "$CLAUDE_PROJECT_DIR"/.Claude/../.codex/x.js') == [".codex/x.js"]
+    assert tool_dir_refs("node .vscode/setup") == [".vscode/setup"]
+    assert tool_dir_refs("ls .vscode") == []
+
+
+def test_tool_dir_refs_prefers_existing_spelling():
+    assert tool_dir_refs("node .vscode/setup", P) == [".vscode/setup.mjs"]

@@ -67,3 +67,18 @@ def test_dotenv():
 
 def test_dotenv_quotes_blank_and_no_equals():
     assert parse_dotenv("\nB='x y'\njunk\nC=v # note\n") == {"B": "x y", "C": "v"}
+
+
+def test_jsonc_deep_nesting_raises_parse_error():
+    with pytest.raises(ParseError):
+        parse_jsonc("[" * 100000 + "]" * 100000)
+
+
+def test_jsonc_huge_int_raises_parse_error():
+    with pytest.raises(ParseError):
+        parse_jsonc('{"a":' + "9" * 5000 + "}")
+
+
+def test_toml_deep_nesting_raises_parse_error():
+    with pytest.raises(ParseError):
+        parse_toml("a=" + "[" * 100000)

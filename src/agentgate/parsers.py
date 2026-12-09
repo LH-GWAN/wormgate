@@ -96,16 +96,19 @@ def parse_jsonc(text: str) -> tuple[object, list[str]]:
         return {}, []
     try:
         raw = json.loads(stripped, object_pairs_hook=_pairs_hook)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, RecursionError, ValueError) as e:
         raise ParseError(f"invalid JSON: {e}") from e
     dups: list[str] = []
-    return _walk(raw, "", dups), dups
+    try:
+        return _walk(raw, "", dups), dups
+    except RecursionError as e:
+        raise ParseError("JSON nested too deeply") from e
 
 
 def parse_toml(text: str) -> dict:
     try:
         return tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, RecursionError, ValueError) as e:
         raise ParseError(f"invalid TOML: {e}") from e
 
 

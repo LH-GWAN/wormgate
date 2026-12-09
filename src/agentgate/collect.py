@@ -5,6 +5,7 @@ import hashlib
 
 from .command import join_command, repo_refs
 from .discover import discover
+from .git import GitError
 from .model import Document, Finding, Graph, Node, Severity, fingerprint
 from .parsers import (
     CONFIG_LIMIT,
@@ -146,7 +147,11 @@ def build_graph(source: FileSource) -> Graph:
         if source.is_symlink(path):
             symlinks.add(path)
             continue
-        raw = source.read(path)
+        try:
+            raw = source.read(path)
+        except (OSError, GitError) as e:
+            findings.append(_finding("AG-PARSE", Severity.HIGH, path, f"cannot read file: {e}", "read"))
+            continue
         limit = SCRIPT_LIMIT if kind == "config_script" else CONFIG_LIMIT
         if len(raw) > limit:
             findings.append(_finding("AG-LIMIT", Severity.HIGH, path,
@@ -186,7 +191,8 @@ def build_graph(source: FileSource) -> Graph:
                 continue
             try:
                 raw = source.read(t)
-            except OSError:
+            except (OSError, GitError) as e:
+                findings.append(_finding("AG-PARSE", Severity.HIGH, t, f"cannot read file: {e}", "read"))
                 continue
             if len(raw) > SCRIPT_LIMIT:
                 findings.append(_finding("AG-LIMIT", Severity.HIGH, t,

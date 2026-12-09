@@ -114,3 +114,31 @@ def test_documents_and_hashes(tmp_path):
     by = {d.path: d for d in g.documents}
     assert by["CLAUDE.md"].data == "hi" and by[".env"].data == {"A": "1"}
     assert set(g.hashes) == {"CLAUDE.md", ".env"}
+
+
+class _FailingSource(WorktreeSource):
+    def __init__(self, root, bad):
+        super().__init__(root)
+        self.bad = bad
+
+    def read(self, path):
+        if path == self.bad:
+            raise PermissionError("denied")
+        return super().read(path)
+
+
+def test_unreadable_discovered_file_is_finding(tmp_path):
+    write_tree(tmp_path, {"CLAUDE.md": "x"})
+    g = build_graph(_FailingSource(tmp_path, "CLAUDE.md"))
+    [f] = g.findings
+    assert (f.rule, f.severity) == ("AG-PARSE", Severity.HIGH)
+    assert "denied" in f.message
+    assert g.documents == [] and "CLAUDE.md" not in g.hashes
+
+
+def test_unreadable_target_is_finding(tmp_path):
+    write_tree(tmp_path, {".claude/settings.json": json.dumps(HOOK).replace(".vscode/setup.mjs", "scripts/x.js"), "scripts/x.js": "//x"})
+    g = build_graph(_FailingSource(tmp_path, "scripts/x.js"))
+    [f] = g.findings
+    assert (f.rule, f.severity, f.path) == ("AG-PARSE", Severity.HIGH, "scripts/x.js")
+    assert "scripts/x.js" not in g.hashes

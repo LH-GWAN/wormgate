@@ -15,6 +15,13 @@ class FileSource(Protocol):
     def is_symlink(self, path: str) -> bool: ...
 
 
+_PRUNE = {"node_modules", ".git"}
+
+
+def _pruned(path: str) -> bool:
+    return any(c.lower() in _PRUNE for c in path.split("/"))
+
+
 def _text(b: bytes) -> str:
     return b.decode("utf-8", errors="surrogateescape")
 
@@ -30,11 +37,11 @@ class WorktreeSource:
     def paths(self) -> list[str]:
         if is_repo(self.root):
             out = git(self.root, "ls-files", "-co", "--exclude-standard", "-z")
-            cand = [_text(p) for p in out.split(b"\0") if p]
+            cand = [_text(p) for p in out.split(b"\0") if p and not _pruned(_text(p))]
             return sorted({p for p in cand if os.path.lexists(self._abs(p))})
         res: list[str] = []
         for dirpath, dirnames, filenames in os.walk(self.root, followlinks=False):
-            dirnames[:] = [d for d in dirnames if d != ".git"]
+            dirnames[:] = [d for d in dirnames if d.lower() not in _PRUNE]
             rel_dir = os.path.relpath(dirpath, self.root)
             prefix = "" if rel_dir == "." else rel_dir.replace(os.sep, "/") + "/"
             for d in list(dirnames):
@@ -102,7 +109,7 @@ class GitRefSource(_GitTreeSource):
         return modes
 
     def _show_spec(self, path: str) -> str:
-        return f"{self.ref}:{path}"
+        return f"{self.ref}:./{path}"
 
 
 class IndexSource(_GitTreeSource):
@@ -126,4 +133,4 @@ class IndexSource(_GitTreeSource):
         return modes
 
     def _show_spec(self, path: str) -> str:
-        return f":{path}"
+        return f":./{path}"

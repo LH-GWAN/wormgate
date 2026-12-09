@@ -181,3 +181,44 @@ def test_commit_log(tmp_path):
     c = log[0]
     assert (c.sha, c.author_email, c.subject) == (sha, "x@y.z", "first subject")
     assert sorted(c.paths) == ["a.txt", "d/b.txt"]
+
+
+def test_worktree_non_git_never_enters_node_modules(monkeypatch, tmp_path):
+    write_tree(tmp_path, {"node_modules/a/x.js": "1", "NODE_MODULES/b.js": "1", "ok.txt": "1"})
+    visited = []
+    real = os.walk
+
+    def spy(top, *a, **kw):
+        for dp, dn, fn in real(top, *a, **kw):
+            visited.append(dp)
+            yield dp, dn, fn
+
+    monkeypatch.setattr("agentgate.sources.os.walk", spy)
+    assert WorktreeSource(tmp_path).paths() == ["ok.txt"]
+    assert not any("node_modules" in v.lower() for v in visited)
+
+
+def test_worktree_git_drops_node_modules_before_lexists(monkeypatch, tmp_path):
+    init_repo(tmp_path)
+    write_tree(tmp_path, {"node_modules/a/x.js": "1", "ok.txt": "1"})
+    checked = []
+    real = os.path.lexists
+    monkeypatch.setattr("agentgate.sources.os.path.lexists", lambda p: (checked.append(p), real(p))[1])
+    assert WorktreeSource(tmp_path).paths() == ["ok.txt"]
+    assert not any("node_modules" in c for c in checked)
+
+
+def test_gitref_and_index_subdirectory_root(tmp_path):
+    init_repo(tmp_path)
+    write_tree(tmp_path, {"sub/x.txt": "sx", "top.txt": "t"})
+    sha = commit_all(tmp_path, "c")
+    write_tree(tmp_path, {"sub/y.txt": "sy"})
+    _raw(tmp_path, "add", "sub/y.txt")
+    sub = tmp_path / "sub"
+    ref = GitRefSource(sub, sha)
+    assert ref.paths() == ["x.txt"]
+    assert ref.read("x.txt") == b"sx"
+    idx = IndexSource(sub)
+    assert sorted(idx.paths()) == ["x.txt", "y.txt"]
+    assert idx.read("x.txt") == b"sx"
+    assert idx.read("y.txt") == b"sy"

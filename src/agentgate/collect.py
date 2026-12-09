@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 
 from .command import join_command, repo_refs
-from .discover import discover
+from .discover import discover, in_tool_dir
 from .git import GitError
 from .model import Document, Finding, Graph, Node, Severity, fingerprint
 from .parsers import (
@@ -140,8 +140,16 @@ def build_graph(source: FileSource) -> Graph:
     nodes: list[Node] = []
     hashes: dict[str, str] = {}
     symlinks: set[str] = set()
-    if ".claude" in paths.values() and source.is_symlink(".claude"):
-        symlinks.add(".claude")
+    gitlinks: set[str] = set()
+    # any symlink or submodule at or under a tool config folder (any case) is reported, never followed
+    is_gitlink = getattr(source, "is_gitlink", None)
+    for p in all_paths:
+        if not in_tool_dir(p):
+            continue
+        if source.is_symlink(p):
+            symlinks.add(p)
+        elif is_gitlink is not None and is_gitlink(p):
+            gitlinks.add(p)
 
     for path, kind in discovered:
         if source.is_symlink(path):
@@ -200,4 +208,4 @@ def build_graph(source: FileSource) -> Graph:
                 continue
             hashes[t] = _sha(raw)
 
-    return Graph(source.name, documents, final, findings, hashes, symlinks, paths)
+    return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks)

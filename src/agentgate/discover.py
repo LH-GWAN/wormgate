@@ -5,6 +5,12 @@ from .sources import FileSource
 _INSTRUCTION_NAMES = {"claude.md", "agents.md", "gemini.md", ".cursorrules", "copilot-instructions.md"}
 _SCRIPT_EXTS = (".js", ".mjs", ".cjs", ".sh", ".ps1", ".py")
 _EXCLUDED = {"node_modules", ".git"}
+TOOL_DIRS = frozenset({".claude", ".vscode", ".cursor", ".codex", ".gemini"})
+
+
+def in_tool_dir(path: str) -> bool:
+    """True if any component of `path` (including the last) is a tool config folder name."""
+    return any(c in TOOL_DIRS for c in path.lower().split("/"))
 
 
 def classify(path: str) -> str | None:

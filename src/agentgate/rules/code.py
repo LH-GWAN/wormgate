@@ -23,7 +23,8 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
     RuleMeta("AW004", Severity.HIGH, "Config script matches a worm payload indicator", _WORM),
     RuleMeta("AW006", Severity.HIGH, "MCP server launched through inline or piped execution", _TRUSTFALL),
     RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses network or inline execution", _SETTINGS),
-    RuleMeta("AW011", Severity.MEDIUM, "Local Claude settings file is committed", _SETTINGS),
+    RuleMeta("AW011", Severity.MEDIUM,
+             "Local Claude settings committed, or config path is a symlink or submodule", _SETTINGS),
     RuleMeta("AW013", Severity.HIGH, "Hidden Unicode in instruction file",
              "https://thehackernews.com/2025/03/new-rules-file-backdoor-attack-lets.html"),
     RuleMeta("AW015", Severity.HIGH, "Permission prompts are skipped",
@@ -56,8 +57,9 @@ def load_iocs() -> Iocs:
     )
 
 
-def _mk(rule: str, path: str, message: str, detail: str) -> Finding:
-    return Finding(rule, _ALL_META[rule].severity, path, message, fingerprint(rule, path, detail))
+def _mk(rule: str, path: str, message: str, detail: str, sev: Severity | None = None) -> Finding:
+    return Finding(rule, _ALL_META[rule].severity if sev is None else sev, path, message,
+                   fingerprint(rule, path, detail))
 
 
 def _node_finding(graph: Graph, rule: str, node: Node, message: str, detail: str | None = None) -> Finding:
@@ -139,6 +141,10 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
                     if isinstance(val, str) and "skip_perms" in flags(val):
                         out.append(_mk("AW015", doc.path,
                                        f"script {name} skips permission prompts: {val}", f"scripts.{name}"))
-    if ".claude" in {s.lower() for s in graph.symlinks}:
-        out.append(_mk("AW011", ".claude", ".claude is a symlink", ".claude"))
+    for link in sorted(graph.symlinks):
+        out.append(_mk("AW011", link, f"{link} is a symlink (not followed; its target is not checked)",
+                       f"symlink:{link}", Severity.HIGH))
+    for link in sorted(graph.gitlinks):
+        out.append(_mk("AW011", link, f"{link} is a submodule inside a tool config folder (not checked)",
+                       f"gitlink:{link}", Severity.HIGH))
     return out

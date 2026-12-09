@@ -80,3 +80,5 @@ class Graph:
     symlinks: set[str]
     # ALL source paths: lowercase path -> original path
     paths: dict[str, str]
+    # submodule entries (mode 160000) inside a tool config folder
+    gitlinks: set[str] = field(default_factory=set)

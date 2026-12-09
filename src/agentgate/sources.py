@@ -55,6 +55,11 @@ class WorktreeSource:
     def is_symlink(self, path: str) -> bool:
         return os.path.islink(self._abs(path))
 
+    def is_gitlink(self, path: str) -> bool:
+        # git ls-files lists a submodule (or embedded repository) as a directory entry
+        p = self._abs(path)
+        return os.path.isdir(p) and not os.path.islink(p)
+
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):
             return b""
@@ -85,6 +90,9 @@ class _GitTreeSource:
 
     def is_symlink(self, path: str) -> bool:
         return self._mode_map().get(path) == "120000"
+
+    def is_gitlink(self, path: str) -> bool:
+        return self._mode_map().get(path) == "160000"
 
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):

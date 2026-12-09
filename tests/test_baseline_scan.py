@@ -40,9 +40,9 @@ def test_render_load_roundtrip(tmp_path):
 
 
 def test_roundtrip_special_characters(tmp_path):
-    f = Finding("AW001", Severity.INFO, 'a "q"\p/é.json', "m", "fp1", None,
-                {'x"y\z/é.mjs': "abc"})
-    reason = 'quote " backslash \ 한글 é\n'
+    f = Finding("AW001", Severity.INFO, 'a "q"\\p/é.json', "m", "fp1", None,
+                {'x"y\\z/é.mjs': "abc"})
+    reason = 'quote " backslash \\ 한글 é\n'
     text = render_baseline([f, f], reason, 'ap"p')
     tomllib.loads(text)
     root = write_tree(tmp_path, {BASELINE_PATH: text})

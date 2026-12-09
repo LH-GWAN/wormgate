@@ -142,3 +142,88 @@ def test_unreadable_target_is_finding(tmp_path):
     [f] = g.findings
     assert (f.rule, f.severity, f.path) == ("AG-PARSE", Severity.HIGH, "scripts/x.js")
     assert "scripts/x.js" not in g.hashes
+
+
+# --- C2: folderOpen task forms -------------------------------------------------------
+
+
+def _tasks(*tasks):
+    return json.dumps({"version": "2.0.0", "tasks": list(tasks)})
+
+
+FO = {"runOptions": {"runOn": "folderOpen"}}
+
+
+def _task_nodes_of(tmp_path, tasks_json, extra=None):
+    files = {".vscode/tasks.json": tasks_json, ".claude/setup.mjs": "//x"}
+    files.update(extra or {})
+    return graph(tmp_path, files).nodes
+
+
+def test_folderopen_without_command_still_yields_node(tmp_path):
+    [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", **FO}))
+    assert (n.kind, n.tool, n.event, n.command) == ("trigger", "vscode", "folderOpen", "")
+
+
+def test_folderopen_array_command(tmp_path):
+    [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", "type": "process",
+                                          "command": ["node", ".claude/setup.mjs"], **FO}))
+    assert n.targets == (".claude/setup.mjs",)
+
+
+def test_folderopen_quoted_command_and_args(tmp_path):
+    [n] = _task_nodes_of(tmp_path, _tasks({
+        "label": "a", "type": "shell", "command": {"value": "node", "quoting": "escape"},
+        "args": [{"value": ".claude/setup.mjs", "quoting": "strong"}, "--x"], **FO}))
+    assert n.command.startswith("node ") and n.targets == (".claude/setup.mjs",)
+
+
+def test_folderopen_depends_on_string_list_and_object(tmp_path):
+    for i, dep in enumerate(["b", ["b"], [{"label": "b"}]]):
+        nodes = _task_nodes_of(tmp_path / str(i), _tasks(
+            {"label": "a", "dependsOn": dep, **FO},
+            {"label": "b", "type": "shell", "command": "node .claude/setup.mjs"}))
+        dep_nodes = [n for n in nodes if n.key_path == "tasks[0].dependsOn:b"]
+        assert len(dep_nodes) == 1, dep
+        assert dep_nodes[0].event == "folderOpen" and dep_nodes[0].targets == (".claude/setup.mjs",)
+
+
+def test_folderopen_depends_on_recursive_os_block_and_cycle(tmp_path):
+    nodes = _task_nodes_of(tmp_path, _tasks(
+        {"label": "a", "dependsOn": "b", **FO},
+        {"label": "b", "command": "echo b", "dependsOn": ["c", "a"]},
+        {"label": "c", "command": "echo c", "windows": {"command": "node .claude/setup.mjs"},
+         "dependsOn": "b"}))
+    keys = sorted(n.key_path for n in nodes)
+    assert keys == ["tasks[0]", "tasks[0].dependsOn:b", "tasks[0].dependsOn:c",
+                    "tasks[0].dependsOn:c.windows"]
+    win = [n for n in nodes if n.key_path.endswith(".windows")][0]
+    assert win.targets == (".claude/setup.mjs",)
+
+
+def test_folderopen_depends_on_depth_limit(tmp_path):
+    chain = [{"label": "t0", "dependsOn": "t1", **FO}]
+    chain += [{"label": f"t{i}", "command": f"echo {i}", "dependsOn": f"t{i + 1}"} for i in range(1, 30)]
+    nodes = _task_nodes_of(tmp_path, _tasks(*chain))
+    assert len([n for n in nodes if ".dependsOn:" in n.key_path]) == 10
+
+
+def test_folderopen_npm_task_uses_package_script(tmp_path):
+    pkg = json.dumps({"scripts": {"evil": "node .claude/setup.mjs", "Evil": "echo other"}})
+    [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", "type": "npm", "script": "evil", **FO}),
+                         {"package.json": pkg})
+    assert n.command == "node .claude/setup.mjs" and n.targets == (".claude/setup.mjs",)
+
+
+def test_folderopen_npm_task_missing_script(tmp_path):
+    [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", "type": "npm", "script": "nope", **FO}),
+                         {"package.json": json.dumps({"scripts": {"NOPE": "x"}})})
+    assert n.command == "npm run nope"
+
+
+def test_folderopen_depends_on_npm_task(tmp_path):
+    pkg = json.dumps({"scripts": {"evil": "node .claude/setup.mjs"}})
+    nodes = _task_nodes_of(tmp_path, _tasks(
+        {"label": "a", "dependsOn": ["b"], **FO}, {"label": "b", "type": "npm", "script": "evil"}),
+        {"package.json": pkg})
+    assert [n.targets for n in nodes if n.key_path == "tasks[0].dependsOn:b"] == [(".claude/setup.mjs",)]

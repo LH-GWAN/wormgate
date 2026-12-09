@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import posixpath
+import shlex
 
 from .command import join_command, repo_refs
 from .discover import discover, in_tool_dir
@@ -66,26 +68,122 @@ def _claude_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
     return out
 
 
-def _task_nodes(path: str, data: dict) -> list[tuple[Node, str]]:
-    out = []
+_DEP_DEPTH = 10
+
+
+def _str_val(v: object) -> str | None:
+    """A VS Code task string: plain string or {value, quoting} (value may be a string list)."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        v = v.get("value")
+        if isinstance(v, str):
+            return v
+        if isinstance(v, list):
+            return " ".join(x for x in v if isinstance(x, str))
+        return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return str(v)
+    return None
+
+
+def _task_command(entry: dict) -> str:
+    c = entry.get("command")
+    if isinstance(c, list):
+        base = " ".join(p for p in (_str_val(x) for x in c) if p)
+    else:
+        base = _str_val(c) or ""
+    args = entry.get("args")
+    if isinstance(args, list):
+        al = [a for a in (_str_val(x) for x in args) if a is not None]
+        if al:
+            base = join_command(base, al) if base else shlex.join(al)
+    return base
+
+
+def _npm_command(script: str, scripts: object) -> str:
+    """Command an npm task runs: scripts[script] (case-sensitive) with its pre/post hooks."""
+    if not isinstance(scripts, dict) or not isinstance(scripts.get(script), str):
+        return f"npm run {script}"
+    parts = [scripts.get(f"pre{script}"), scripts[script], scripts.get(f"post{script}")]
+    return " && ".join(p for p in parts if isinstance(p, str) and p)
+
+
+def _task_deps(t: dict) -> list[str]:
+    d = t.get("dependsOn")
+    out: list[str] = []
+    for x in d if isinstance(d, list) else [d]:
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            if isinstance(x.get("label"), str):
+                out.append(x["label"])
+            elif x.get("type") == "npm" and isinstance(x.get("script"), str):
+                out.append(f"npm: {x['script']}")
+    return out
+
+
+def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[tuple[Node, str]]:
+    out: list[tuple[Node, str]] = []
     tasks = data.get("tasks")
     if not isinstance(tasks, list):
         return out
+    # workspace folder of this tasks.json (".vscode/tasks.json" -> "", "pkg/.vscode/tasks.json" -> "pkg/")
+    ws = path.rsplit("/", 2)[0] + "/" if path.count("/") >= 2 else ""
+
+    def scripts_for(t: dict) -> object:
+        sub = t.get("path")
+        rel = posixpath.normpath(ws + sub.strip("/") + "/package.json") if isinstance(sub, str) and sub.strip("/")             else ws + "package.json"
+        return pkg_scripts.get(rel.lower())
+
+    def command_of(t: dict) -> str:
+        if t.get("type") == "npm" and isinstance(t.get("script"), str):
+            return _npm_command(t["script"], scripts_for(t))
+        return _task_command(t)
+
+    by_label: dict[str, list[int]] = {}
+    for j, t in enumerate(tasks):
+        if not isinstance(t, dict):
+            continue
+        label = t.get("label")
+        if not isinstance(label, str) and t.get("type") == "npm" and isinstance(t.get("script"), str):
+            label = f"npm: {t['script']}"
+        if isinstance(label, str):
+            by_label.setdefault(label, []).append(j)
+
+    def emit(t: dict, key: str, always: bool) -> None:
+        c = command_of(t)
+        if c or always:
+            out.append((Node("trigger", "vscode", path, key, c, "folderOpen"), ""))
+        for osn in _OS_BLOCKS:
+            blk = t.get(osn)
+            if isinstance(blk, dict):
+                oc = command_of({**t, **blk})
+                if oc and oc != c:
+                    out.append((Node("trigger", "vscode", path, f"{key}.{osn}", oc, "folderOpen"), ""))
+
     for i, t in enumerate(tasks):
         if not isinstance(t, dict):
             continue
         ro = t.get("runOptions")
         if not isinstance(ro, dict) or ro.get("runOn") != "folderOpen":
             continue
-        c = _cmd(t)
-        if c:
-            out.append((Node("trigger", "vscode", path, f"tasks[{i}]", c, "folderOpen"), ""))
-        for osn in _OS_BLOCKS:
-            blk = t.get(osn)
-            if isinstance(blk, dict):
-                c = _cmd(blk)
-                if c:
-                    out.append((Node("trigger", "vscode", path, f"tasks[{i}].{osn}", c, "folderOpen"), ""))
+        emit(t, f"tasks[{i}]", always=True)
+        seen: set[str] = set()
+        stack = [(d, 1) for d in reversed(_task_deps(t))]
+        while stack:
+            label, depth = stack.pop()
+            if depth > _DEP_DEPTH or label in seen:
+                continue
+            seen.add(label)
+            key = f"tasks[{i}].dependsOn:{label}"
+            idx = by_label.get(label, [])
+            if not idx and label.startswith("npm: "):
+                c = _npm_command(label[5:], pkg_scripts.get((ws + "package.json").lower()))
+                out.append((Node("trigger", "vscode", path, key, c, "folderOpen"), ""))
+            for j in idx:
+                emit(tasks[j], key, always=False)
+                stack.extend((d, depth + 1) for d in reversed(_task_deps(tasks[j])))
     return out
 
 
@@ -106,13 +204,13 @@ def _mcp_nodes(path: str, data: dict, root: str, tool: str) -> list[tuple[Node, 
     return out
 
 
-def _nodes_for(path: str, kind: str, data: object) -> list[Node]:
+def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object]) -> list[Node]:
     if not isinstance(data, dict):
         return []
     if kind == "claude_settings":
         found = _claude_nodes(path, data)
     elif kind == "vscode_tasks":
-        found = _task_nodes(path, data)
+        found = _task_nodes(path, data, pkg_scripts)
     elif kind == "mcp_json":
         found = _mcp_nodes(path, data, "mcpServers", "mcp")
     elif kind == "vscode_mcp":
@@ -183,7 +281,11 @@ def build_graph(source: FileSource) -> Graph:
         for d in dups:
             findings.append(_finding("AG-DUPKEY", Severity.MEDIUM, path, f"duplicate key: {d}", d))
         documents.append(Document(path, kind, data, raw))
-        nodes.extend(_nodes_for(path, kind, data))
+
+    pkg_scripts = {d.path.lower(): d.data.get("scripts") for d in documents
+                   if d.kind == "package_json" and isinstance(d.data, dict)}
+    for d in documents:
+        nodes.extend(_nodes_for(d.path, d.kind, d.data, pkg_scripts))
 
     final: list[Node] = []
     seen: set[str] = set()

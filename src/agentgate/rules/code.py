@@ -93,7 +93,7 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
         if n.kind == "trigger" and n.tool == "claude":
             out.append(_node_finding(graph, "AW001", n, f"{n.event} hook runs: {n.command}"))
         elif n.kind == "trigger" and n.tool == "vscode":
-            out.append(_node_finding(graph, "AW002", n, f"folderOpen task runs: {n.command}"))
+            out.append(_node_finding(graph, "AW002", n, f"folderOpen task runs: {n.command or '(no command)'}"))
         elif n.kind == "mcp":
             out.append(_node_finding(graph, "AS001", n, f"MCP server runs: {n.command}"))
             if flags(n.command) & {"inline_exec", "pipe_shell", "decode_exec"}:

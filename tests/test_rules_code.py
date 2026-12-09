@@ -161,3 +161,20 @@ def test_meta_complete(tmp_path):
 def test_load_iocs():
     i = load_iocs()
     assert "__DAEMONIZED" in i.strings and "setup.mjs" in i.names
+
+
+@pytest.mark.parametrize("tasks", [
+    [{"label": "a", "runOptions": {"runOn": "folderOpen"}, "dependsOn": ["b"]},
+     {"label": "b", "type": "shell", "command": "node .claude/setup.mjs"}],
+    [{"label": "a", "type": "process", "command": ["node", ".claude/setup.mjs"],
+      "runOptions": {"runOn": "folderOpen"}}],
+    [{"label": "a", "type": "shell", "command": "node", "args": [{"value": ".claude/setup.mjs", "quoting": "strong"}],
+      "runOptions": {"runOn": "folderOpen"}}],
+    [{"label": "a", "type": "npm", "script": "evil", "runOptions": {"runOn": "folderOpen"}}],
+])
+def test_folderopen_task_forms_raise_aw003(tmp_path, tasks):
+    _, fs = run(tmp_path, {".vscode/tasks.json": json.dumps({"version": "2.0.0", "tasks": tasks}),
+                           ".claude/setup.mjs": "//x",
+                           "package.json": json.dumps({"scripts": {"evil": "node .claude/setup.mjs"}})})
+    assert [f.severity for f in by_rule(fs, "AW003")] == [Severity.HIGH]
+    assert by_rule(fs, "AW002")

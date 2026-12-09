@@ -27,7 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     rows = []
     for d in repos:
         try:
-            findings = run_scan(WorktreeSource(d))
+            # a corpus repository's own baseline must not hide its findings
+            findings = run_scan(WorktreeSource(d), use_baseline=False)
         except (ParseError, GitError, OSError):
             rows.append([d.name, 0, 0, 0, "error"])
             continue

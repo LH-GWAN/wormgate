@@ -67,3 +67,17 @@ def test_sarif_unknown_rule_fallback_and_escape():
     [rule] = s["runs"][0]["tool"]["driver"]["rules"]
     assert rule["shortDescription"]["text"] == "ZZ999" and "helpUri" not in rule
     assert s["runs"][0]["results"][0]["message"]["text"] == "bad\\x1b"
+
+
+def test_sarif_result_security_severity_follows_finding():
+    bumped = Finding("AW001", Severity.MEDIUM, "b.json", "surface", "fp-bumped")
+    s = json.loads(render_sarif([bumped, HIGH], all_rule_meta()))
+    r = s["runs"][0]
+    assert [x["properties"]["security-severity"] for x in r["results"]] == ["5.0", "8.0"]
+    assert {x["id"]: x["properties"]["security-severity"] for x in r["tool"]["driver"]["rules"]}["AW001"] == "2.0"
+
+
+def test_sarif_omits_help_uri_for_ag_rules():
+    f = Finding("AG-PARSE", Severity.HIGH, "a.json", "m", "fp")
+    [rule] = json.loads(render_sarif([f], all_rule_meta()))["runs"][0]["tool"]["driver"]["rules"]
+    assert "helpUri" not in rule

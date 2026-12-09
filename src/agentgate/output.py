@@ -67,6 +67,8 @@ def render_sarif(findings: list[Finding], meta: dict[str, RuleMeta]) -> str:
             "message": {"text": escape(f.message)},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.path}}}],
             "partialFingerprints": {"agentgate/v1": f.fingerprint},
+            # the finding's own severity (diff bumps it), not only the rule default
+            "properties": {"security-severity": _SECURITY_SEVERITY[f.severity]},
         })
     doc = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

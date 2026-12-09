@@ -5,14 +5,13 @@ from agentgate.rules import code, declarative
 from agentgate.rules.code import Iocs, load_iocs
 from agentgate.rules.declarative import RuleMeta, evaluate_declarative
 
-_PYPI = "https://pypi.org/project/agentgate/"
-
+# agentgate's own rules have no external reference page (help_uri ""; SARIF omits helpUri)
 _AG_META = {m.id: m for m in [
-    RuleMeta("AG-PARSE", Severity.HIGH, "File could not be read or parsed", _PYPI),
-    RuleMeta("AG-LIMIT", Severity.HIGH, "File or file-count limit exceeded", _PYPI),
-    RuleMeta("AG-DUPKEY", Severity.MEDIUM, "Duplicate key in JSON config", _PYPI),
-    RuleMeta("AG-CHANGED", Severity.MEDIUM, "Execution surface changed since baseline ref", _PYPI),
-    RuleMeta("AG-BASELINE", Severity.MEDIUM, "Baseline could not be applied", _PYPI),
+    RuleMeta("AG-PARSE", Severity.HIGH, "File could not be read or parsed", ""),
+    RuleMeta("AG-LIMIT", Severity.HIGH, "File or file-count limit exceeded", ""),
+    RuleMeta("AG-DUPKEY", Severity.MEDIUM, "Duplicate key in JSON config", ""),
+    RuleMeta("AG-CHANGED", Severity.MEDIUM, "Execution surface changed since baseline ref", ""),
+    RuleMeta("AG-BASELINE", Severity.MEDIUM, "Baseline could not be applied", ""),
     RuleMeta("G001", Severity.INFO, "Commit matches worm-authored commit pattern",
              "https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html"),
 ]}

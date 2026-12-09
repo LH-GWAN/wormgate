@@ -14,7 +14,6 @@ from agentgate.rules.declarative import RuleMeta
 _SETTINGS = "https://code.claude.com/docs/en/settings"
 _TRUSTFALL = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
 _WORM = "https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html"
-_PYPI = "https://pypi.org/project/agentgate/"
 
 META: dict[str, RuleMeta] = {m.id: m for m in [
     RuleMeta("AW001", Severity.INFO, "Claude hook executes a command", _SETTINGS),

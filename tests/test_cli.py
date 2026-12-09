@@ -148,3 +148,31 @@ def test_cli_baseline_update_preserves_reason_and_approver(tmp_path):
     entries = tomllib.loads((tmp_path / BASELINE_PATH).read_text(encoding="utf-8"))["suppress"]
     got = {(e["reason"], e["approver"]) for e in entries}
     assert got == {("old", "alice"), ("new", "bob")}
+
+
+# --- I12: PATH must be an existing directory ----------------------------------------------
+
+
+@pytest.mark.parametrize("argv", [
+    ["scan", "{nope}"], ["scan", "{file}"], ["scan", "{nope}", "--all-refs"],
+    ["diff", "--base", "main", "{nope}"], ["diff", "--base", "main", "{file}"],
+    ["baseline", "update", "{nope}"], ["baseline", "update", "{file}"],
+])
+def test_cli_path_must_be_existing_directory(tmp_path, capsys, argv):
+    f = tmp_path / "settings.json"
+    f.write_text(hook("node .vscode/setup.mjs"), encoding="utf-8")
+    argv = [a.format(nope=tmp_path / "nope", file=f) for a in argv]
+    assert main(argv) == 2
+    captured = capsys.readouterr()
+    assert "agentgate: error:" in captured.err and "no findings" not in captured.out
+    assert not (tmp_path / "nope").exists()
+
+
+# --- m11: unwritable --output / --sarif ------------------------------------------------------
+
+
+@pytest.mark.parametrize("opt", ["--output", "--sarif"])
+def test_cli_unwritable_output_exit_2(tmp_path, capsys, opt):
+    repo = write_tree(tmp_path / "r", SAME)
+    assert main(["scan", str(repo), opt, str(tmp_path / "missing-dir" / "out.txt")]) == 2
+    assert "agentgate: error:" in capsys.readouterr().err

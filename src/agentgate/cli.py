@@ -101,6 +101,8 @@ def _baseline_update(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        if not Path(args.path).is_dir():
+            raise GitError(f"{args.path} is not an existing directory")
         if args.cmd == "baseline":
             return _baseline_update(args)
         if args.cmd == "scan":
@@ -113,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             findings = run_diff(Path(args.path), args.base, args.head, args.index)
         return _emit(findings, args)
-    except (GitError, ParseError) as e:
+    except (GitError, ParseError, OSError) as e:
+        # OSError: e.g. --output/--sarif cannot be written
         print(f"agentgate: error: {e}", file=sys.stderr)
         return 2

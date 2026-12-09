@@ -155,7 +155,10 @@ def test_meta_complete(tmp_path):
     assert "AW014" not in META
     for rid in ["AW001", "AW002", "AW003", "AW004", "AW006", "AW010", "AW011", "AW013", "AW014",
                 "AW015", "AS001", "AS002", "AG-PARSE", "AG-LIMIT", "AG-DUPKEY", "AG-CHANGED", "AG-BASELINE"]:
-        assert meta[rid].help_uri.startswith("https://")
+        if rid.startswith("AG-"):
+            assert meta[rid].help_uri == ""  # agentgate's own rules: no external page (m10)
+        else:
+            assert meta[rid].help_uri.startswith("https://")
 
 
 def test_load_iocs():

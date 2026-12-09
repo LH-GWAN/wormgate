@@ -1,6 +1,6 @@
 # agentgate
 
-A static linter that finds files in a repository which make an AI agent or editor run code automatically (Claude Code hooks, VS Code `folderOpen` tasks, MCP servers, permission bypasses) and blocks newly added ones in pull requests. It targets the worm pattern seen in the 2026 npm worms, which commit a Claude `SessionStart` hook and a VS Code `folderOpen` task that point at each other's config folders.
+A static linter that finds files in a repository which make an AI agent or editor run code automatically (Claude Code hooks, VS Code `folderOpen` tasks, MCP servers, permission bypasses) and reports newly added ones in pull requests. With the default `--fail-on high`, a pull request fails only on high-risk patterns (cross-tool chains, inline or download execution, payload indicators, permission bypasses and the like); a new execution surface on its own is reported as MEDIUM and does not fail the check. It targets the worm pattern seen in the 2026 npm worms, which commit a Claude `SessionStart` hook and a VS Code `folderOpen` task that point at each other's config folders.
 
 ## Results
 
@@ -46,11 +46,13 @@ agentgate diff --base REF [--head REF | --index] [PATH]
 agentgate baseline update [PATH] [--reason TEXT] [--approver NAME]
 ```
 
-- `scan` lints the working tree. `--all-refs` also scans every ref; `--baseline-ref REF` reports execution surfaces that changed relative to `REF`.
-- `diff` reports only what is new between `--base` and `--head` (or the staged index with `--index`). This is the mode for pull-request gates.
-- `baseline update` writes `.agentgate/` suppressions for the current findings, recording a reason and approver.
+- `scan` lints the working tree. `--all-refs` scans every branch and tag instead. `--baseline-ref REF` reads the suppressions (`.agentgate/baseline.toml`) from `REF` instead of from the working tree; with `--all-refs` the default is the remote default branch.
+- `diff` reports only what is new between the merge-base of `--base` and `--head` (or the staged index with `--index`), reading suppressions from `--base`. This is the mode for pull-request gates.
+- `baseline update` writes `.agentgate/baseline.toml` suppressions for the current findings. Entries that already exist keep their reason and approver; new ones get `--reason`/`--approver`. `AG-PARSE` and `AG-LIMIT` are never suppressed.
 
-Exit codes: `0` no finding at or above `--fail-on`, `1` at least one such finding, `2` error (unreadable repository, git failure, parse error).
+`PATH` must be an existing directory.
+
+Exit codes: `0` no finding at or above `--fail-on`, `1` at least one such finding, `2` git or usage error (missing or invalid ref, shallow clone, `PATH` not a directory, unwritable `--output`/`--sarif`) or a corrupt baseline file. A config file that cannot be parsed is not an error: it is an `AG-PARSE` HIGH finding (exit `1`).
 
 ### GitHub Action
 
@@ -83,28 +85,28 @@ repos:
       - id: agentgate
 ```
 
-The hook runs `agentgate diff --base HEAD --index` and checks only the staged changes.
+The hook runs `agentgate diff --base HEAD --index` and checks only the staged changes. It needs at least one commit (`HEAD` must exist), so make the initial commit before installing it.
 
 ## Rules
 
 | ID | Severity | Title | Reference |
 |---|---|---|---|
-| AG-LIMIT | high | File or file-count limit exceeded | [link](https://pypi.org/project/agentgate/) |
-| AG-PARSE | high | File could not be read or parsed | [link](https://pypi.org/project/agentgate/) |
+| AG-LIMIT | high | File or file-count limit exceeded | — |
+| AG-PARSE | high | File could not be read or parsed | — |
 | AW003 | high | Trigger runs a file in another tool's config folder | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
-| AW004 | high | Config script matches a worm payload indicator | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
+| AW004 | high | Config or target script matches a worm payload indicator | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
 | AW005 | high | Project-controlled MCP servers are trusted automatically | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
-| AW006 | high | MCP server launched through inline or piped execution | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
+| AW006 | high | Auto-run command uses inline or download execution | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
 | AW007 | high | Environment override redirects traffic or code loading | [link](https://thehackernews.com/2026/02/claude-code-flaws-allow-remote-code.html) |
 | AW008 | high | Permission prompts are bypassed | [link](https://raxe.ai/labs/advisories/RAXE-2026-040) |
 | AW013 | high | Hidden Unicode in instruction file | [link](https://thehackernews.com/2025/03/new-rules-file-backdoor-attack-lets.html) |
 | AW015 | high | Permission prompts are skipped | [link](https://code.claude.com/docs/en/permissions) |
-| AG-BASELINE | medium | Baseline could not be applied | [link](https://pypi.org/project/agentgate/) |
-| AG-CHANGED | medium | Execution surface changed since baseline ref | [link](https://pypi.org/project/agentgate/) |
-| AG-DUPKEY | medium | Duplicate key in JSON config | [link](https://pypi.org/project/agentgate/) |
+| AG-BASELINE | medium | Baseline could not be applied | — |
+| AG-CHANGED | medium | Execution surface changed since baseline ref | — |
+| AG-DUPKEY | medium | Duplicate key in JSON config | — |
 | AW009 | medium | Broad shell or network tools are pre-approved | [link](https://code.claude.com/docs/en/settings) |
-| AW010 | medium | Credential helper uses network or inline execution | [link](https://code.claude.com/docs/en/settings) |
-| AW011 | medium | Local Claude settings file is committed | [link](https://code.claude.com/docs/en/settings) |
+| AW010 | medium | Credential helper uses the network | [link](https://code.claude.com/docs/en/settings) |
+| AW011 | medium | Local Claude settings committed, or config path is a symlink or submodule | [link](https://code.claude.com/docs/en/settings) |
 | AW012 | medium | Editor auto-approves agent tools | [link](https://code.visualstudio.com/docs/agents/run/approvals.md) |
 | AW014 | medium | Codex runs without approval or sandbox | [link](https://research.checkpoint.com/2025/openai-codex-cli-command-injection-vulnerability/) |
 | AS001 | info | MCP server launches a command | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
@@ -112,13 +114,14 @@ The hook runs `agentgate diff --base HEAD --index` and checks only the staged ch
 | AW001 | info | Claude hook executes a command | [link](https://code.claude.com/docs/en/settings) |
 | AW002 | info | VS Code task runs on folder open | [link](https://code.visualstudio.com/docs/copilot/security) |
 | G001 | info | Commit matches worm-authored commit pattern | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
+
 ## Safety principles
 
 - It never executes code from the scanned repository, and never runs the commands it finds in config files.
 - It makes no network requests.
-- It does not follow symlinks.
-- It calls git only for read-only commands, with `core.fsmonitor=false` pinned so repository config cannot launch a program.
-- It fails closed: a file that cannot be parsed, or that exceeds a size or count limit, produces a HIGH finding (`AG-PARSE`, `AG-LIMIT`) or exit code 2, never a silent pass.
+- It does not follow symlinks. A symlink or submodule in a tool config folder, or a symlinked config file or hook target, is reported as `AW011` HIGH.
+- It calls git only for read-only commands, with `core.fsmonitor`, `log.showSignature`, `core.hooksPath`, `diff.external` and `core.pager` pinned (plus `--no-textconv`/`--no-ext-diff`) so repository config cannot launch a program, and passes user-supplied refs after `--end-of-options`.
+- It fails closed: a file that cannot be parsed, or that exceeds a size or count limit, produces a HIGH finding (`AG-PARSE`, `AG-LIMIT`) that no baseline can suppress; a missing ref or a corrupt baseline is exit code 2. Never a silent pass.
 
 ## License
 

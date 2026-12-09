@@ -48,3 +48,34 @@ def test_eval_corpus(tmp_path):
     assert list(rows[0]) == ["repo", "high", "medium", "info", "rules"]
     assert int(rows[1]["high"]) >= 1 and "AW003" in rows[1]["rules"].split(";")
     assert rows[0]["high"] == "0"
+
+
+def test_eval_corpus_ignores_repo_baseline(tmp_path):
+    from agentgate.baseline import BASELINE_PATH, render_baseline
+    from agentgate.scan import run_scan
+    from agentgate.sources import WorktreeSource
+    corpus = tmp_path / "corpus"
+    worm = shai_hulud(corpus / "worm")
+    fs = run_scan(WorktreeSource(worm), use_baseline=False)
+    write_tree(worm, {BASELINE_PATH: render_baseline(fs, "self", "approved")})
+    out = tmp_path / "results.csv"
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "eval_corpus.py"), str(corpus), "--out", str(out)],
+                       capture_output=True, text=True, check=True)
+    assert r.stdout.strip().splitlines()[-1] == "high_rate=1.00"
+
+
+def test_readme_rule_table_matches_metadata():
+    from agentgate.rules import all_rule_meta
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    rows = {}
+    for line in text.splitlines():
+        m = re.match(r"^\| (A[A-Z0-9-]+|G\d+) \| (\w+) \| (.+?) \| (.+?) \|$", line)
+        if m:
+            rows[m.group(1)] = (m.group(2), m.group(3), m.group(4))
+    meta = all_rule_meta()
+    assert set(rows) == set(meta)
+    for rid, m in meta.items():
+        link = f"[link]({m.help_uri})" if m.help_uri else "—"
+        assert rows[rid] == (m.severity.name.lower(), m.title, link), rid
+    assert "pypi.org/project/agentgate" not in text
+    assert "\n\n## Safety principles" in text

@@ -13,6 +13,8 @@ _AG_META = {m.id: m for m in [
     RuleMeta("AG-DUPKEY", Severity.MEDIUM, "Duplicate key in JSON config", _PYPI),
     RuleMeta("AG-CHANGED", Severity.MEDIUM, "Execution surface changed since baseline ref", _PYPI),
     RuleMeta("AG-BASELINE", Severity.MEDIUM, "Baseline could not be applied", _PYPI),
+    RuleMeta("G001", Severity.INFO, "Commit matches worm-authored commit pattern",
+             "https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html"),
 ]}
 
 

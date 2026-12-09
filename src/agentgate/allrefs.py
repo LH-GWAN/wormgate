@@ -46,7 +46,9 @@ def run_all_refs(repo: Path, baseline_ref: str | None = None,
     refs = list_refs(repo)
     if not refs:
         return []
-    baseline = load_baseline(GitRefSource(repo, baseline_ref or default_ref(repo)))
+    ref = baseline_ref or default_ref(repo)
+    # fail closed: HEAD is not a trusted baseline (a checked-out branch could self-approve)
+    baseline = {} if ref == "HEAD" and baseline_ref is None else load_baseline(GitRefSource(repo, ref))
 
     by_sha: dict[str, list[str]] = {}
     for r in refs:

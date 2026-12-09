@@ -90,3 +90,14 @@ def test_same_commit_scanned_once(tmp_path, monkeypatch):
 def test_not_a_repo(tmp_path):
     with pytest.raises(GitError):
         run_all_refs(tmp_path)
+
+
+def test_checked_out_branch_cannot_self_approve(tmp_path):
+    repo = side_branch_repo(tmp_path)
+    git(repo, "checkout", "feature/x")
+    fs = evaluate(build_graph(GitRefSource(repo, "HEAD")))
+    write_tree(repo, {BASELINE_PATH: render_baseline(fs, "ok", "me")})
+    commit_all(repo, "self-approve")
+    out = run_all_refs(repo)
+    aw3 = [f for f in out if f.rule == "AW003"]
+    assert aw3 and all("refs/heads/feature/x" in f.refs for f in aw3)

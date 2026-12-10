@@ -134,23 +134,34 @@ def _npm_command(script: str, scripts: object) -> str:
     return " && ".join(p for p in parts if isinstance(p, str) and p)
 
 
-def _task_deps(t: dict) -> list[tuple[str, dict | None]]:
-    """(label, npm task identifier or None) for each dependency; the identifier keeps its `path`."""
+def _task_deps(t: dict) -> list[tuple[str, dict | None, bool]]:
+    """(label, npm script spec or None, look the label up among the tasks) for each dependency.
+
+    An identifier object ({"type": "npm", "script", "path"}) is resolved through the npm lookup only,
+    never by label, so a decoy task labelled "npm: setup - tools" cannot shadow it. A string
+    "npm: <script> - <path>" (VS Code's label for a subfolder script) follows both a task with that
+    exact label and the npm script.
+    """
     d = t.get("dependsOn")
-    out: list[tuple[str, dict | None]] = []
+    out: list[tuple[str, dict | None, bool]] = []
     for x in d if isinstance(d, list) else [d]:
         if isinstance(x, str):
-            out.append((x, None))
+            spec = None
+            if x.startswith("npm: ") and " - " in x[5:]:
+                script, sub = x[5:].rsplit(" - ", 1)
+                if script and _npm_subdir(sub):
+                    spec = {"type": "npm", "script": script, "path": sub}
+            out.append((x, spec, True))
         elif isinstance(x, dict):
-            if isinstance(x.get("label"), str):
-                out.append((x["label"], None))
-            elif x.get("type") == "npm" and isinstance(x.get("script"), str):
+            if x.get("type") == "npm" and isinstance(x.get("script"), str):
                 spec = {"type": "npm", "script": x["script"]}
                 label = f"npm: {x['script']}"
                 if isinstance(x.get("path"), str) and _npm_subdir(x["path"]):
                     spec["path"] = x["path"]
                     label += f" - {_npm_subdir(x['path'])}"
-                out.append((label, spec))
+                out.append((label, spec, False))
+            elif isinstance(x.get("label"), str):
+                out.append((x["label"], None, True))
     return out
 
 
@@ -217,15 +228,17 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object],
         seen: set[str] = set()
         stack = [(d, 1) for d in reversed(_task_deps(t))]
         while stack:
-            (label, spec), depth = stack.pop()
-            if depth > _DEP_DEPTH or label in seen:
+            (label, spec, by_lbl), depth = stack.pop()
+            if depth > _DEP_DEPTH or (label, by_lbl) in seen:
                 continue
-            seen.add(label)
+            seen.add((label, by_lbl))
             key = f"tasks[{i}].dependsOn:{label}"
             idk = f"{root_id}.dependsOn:{label}"
-            idx = by_label.get(label, [])
-            if not idx and spec is not None:  # npm identifier: that script of that package.json
-                out.append((Node("trigger", "vscode", path, key, command_of(spec), "folderOpen", id_key=idk), ""))
+            idx = by_label.get(label, []) if by_lbl else []
+            if spec is not None:  # npm script of that package.json (in addition to a labelled task)
+                c = command_of(spec)
+                if not any(n.key_path == key and n.command == c for n, _ in out):
+                    out.append((Node("trigger", "vscode", path, key, c, "folderOpen", id_key=idk), ""))
             elif not idx and label.startswith("npm: "):
                 refs.add((ws + "package.json").lower())
                 c = _npm_command(label[5:], pkg_scripts.get((ws + "package.json").lower()))

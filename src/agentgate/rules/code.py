@@ -37,7 +37,8 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
 
 _ALL_META = {**DECL_META, **META}
 
-_DOWNLOAD_DECODE = frozenset({"pipe_shell", "decode_exec"})
+# download-and-run (pipe to a shell, eval of fetched text) or decode-and-run
+_DOWNLOAD_DECODE = frozenset({"pipe_shell", "decode_exec", "eval_exec"})
 
 
 def _command_label(n: Node) -> str:

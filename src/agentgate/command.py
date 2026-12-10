@@ -6,13 +6,16 @@ import re
 import shlex
 
 from .discover import TOOL_DIRS
-from .discover import in_tool_dir as _in_tool_dir
 
 _MAX_DEPTH = 4
 
-# `|` or `|&`, then optionally `sudo `/`env ` and a path prefix (`/usr/bin/`), each bounded by the
-# next whitespace, pipe or separator so a run of pipes cannot make the search quadratic
-_PIPE = r"\|&?[ \t]*(?:(?:[^\s|;&]*/)?(?:sudo|env)[ \t]+)?(?:[^\s|;&]*/)?"
+# `|` or `|&`, then optionally `sudo`/`env` with their options (`sudo -E`, `env -i`) and a path
+# prefix (`/usr/bin/`), each bounded by the next whitespace, pipe or separator so a run of pipes
+# cannot make the search quadratic
+_PIPE = r"\|&?[ \t]*(?:(?:[^\s|;&]*/)?(?:sudo|env)(?:[ \t]+-[^\s|;&]*)*[ \t]+)?(?:[^\s|;&]*/)?"
+# what may follow a shell / interpreter that reads the piped text: end, a separator, a redirection,
+# or stdin named as a file (`| sh /dev/stdin`, `| bash >/dev/null 2>&1`)
+_NO_PROGRAM = r"$|[\r\n;&|)<>]|\d+[<>]|/dev/(?:stdin|fd/0)\b"
 
 _FLAG_PATTERNS: dict[str, list[str]] = {
     "inline_exec": [
@@ -23,11 +26,11 @@ _FLAG_PATTERNS: dict[str, list[str]] = {
     # piped into a shell or interpreter, or bash <(curl ...). Linear: the optional `sudo`/`env` and
     # path prefixes stop at the next whitespace, pipe or separator.
     "pipe_shell": [
-        # a shell reading stdin; not `| bash script.sh` (a script path follows)
-        _PIPE + r"(?:sh|bash|zsh|dash|pwsh|powershell|iex)\b(?![ \t]*[^\s\-;&|)'\"])",
-        # an interpreter reading stdin: nothing, a lone `-`, or a separator follows (`| python3 x.py`,
-        # `| python -m json.tool`, `| perl -pe ...` run a program, not the piped text)
-        _PIPE + r"(?:node|python3?|perl)\b(?=[ \t]*(?:$|-(?:\s|$)|[;&|)]))",
+        # a shell reading stdin; not `| bash script.sh` (a script path follows); options may follow
+        _PIPE + r"(?:sh|bash|zsh|dash|ksh|pwsh|powershell|iex)\b(?=[ \t]*(?:" + _NO_PROGRAM + r"|[-'\"]))",
+        # an interpreter reading stdin: nothing, a lone `-`, a redirection or a separator follows
+        # (`| python3 x.py`, `| python -m json.tool`, `| perl -pe ...` run a program, not the piped text)
+        _PIPE + r"(?:node|python3?|perl|ruby)\b(?=[ \t]*(?:" + _NO_PROGRAM + r"|-(?:\s|$)))",
         r"<\(\s*(curl|wget)\b",
     ],
     "decode_exec": [
@@ -48,6 +51,11 @@ _FLAG_RES = {
 # `.*` scan per occurrence); a later occurrence cannot match if the first one does not
 _PS_RE = re.compile(r"(?:powershell|pwsh)(?:\.exe)?\s", re.IGNORECASE)
 _PS_ENC_RE = re.compile(r"-(?:e|enc|encodedcommand)\b", re.IGNORECASE)
+# with a fetch tool in the command, piping into any shell or interpreter runs what was downloaded,
+# whatever follows it (`| node --input-type=module`, `| python3 -u`), and so does eval
+_LOOSE_PIPE_RE = re.compile(
+    _PIPE + r"(?:sh|bash|zsh|dash|ksh|pwsh|powershell|iex|node|python3?|perl|ruby)\b", re.IGNORECASE)
+_EVAL_RE = re.compile(r"\beval\b")
 
 
 def join_command(command: str, args: list | None) -> str:
@@ -146,8 +154,8 @@ def _forms(cand: str, paths: dict[str, str] | None) -> tuple[list[tuple[str, boo
     """Path forms of one candidate as (path, resolved), and whether the raw form named an existing file.
 
     The raw form is tried first, so a file literally named `setup.mjs,` resolves (and its cleaned
-    form, `setup.mjs`, is not a second reference). If the raw form resolves outside every tool folder
-    but the cleaned form names a tool-folder path, both count: a decoy file named `'.claude/x.sh';`
+    form, `setup.mjs`, is not a second reference). If the raw form resolves outside the tool folders
+    (its first component is not one) but the cleaned form names a tool-folder path, both count: a decoy file named `'.claude/x.sh';`
     must not hide `.claude/x.sh`. Otherwise the cleaned form (stray quotes and trailing shell
     punctuation stripped) is used.
     """
@@ -155,7 +163,7 @@ def _forms(cand: str, paths: dict[str, str] | None) -> tuple[list[tuple[str, boo
     hit = _resolve(raw, paths) if raw is not None and paths else None
     if hit is not None:
         out = [(hit, True)]
-        if clean is not None and clean != raw and not _in_tool_dir(hit) and _top_tool(clean):
+        if clean is not None and clean != raw and not _top_tool(hit) and _top_tool(clean):
             c = _resolve(clean, paths)
             out.append((c or clean, c is not None))
         return out, True
@@ -207,6 +215,11 @@ def flags(cmd: str) -> set[str]:
     m = _PS_RE.search(cmd)
     if m and _PS_ENC_RE.search(cmd, m.end()):
         out.add("decode_exec")
+    if "network" in out:
+        if _LOOSE_PIPE_RE.search(cmd):
+            out.add("pipe_shell")
+        if _EVAL_RE.search(cmd):
+            out.add("eval_exec")
     return out
 
 

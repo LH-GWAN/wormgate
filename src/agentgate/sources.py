@@ -18,6 +18,8 @@ class FileSource(Protocol):
 
 
 _PRUNE = {"node_modules", ".git"}
+# a link text longer than any real path is never read (git lets a mode-120000 blob hold anything)
+LINK_TEXT_MAX = 4096
 
 
 def _pruned(path: str) -> bool:
@@ -93,6 +95,9 @@ class _GitTreeSource:
     def __init__(self, repo: Path):
         self.repo = Path(repo)
         self._modes: dict[str, str] | None = None
+        self._oids: dict[str, str] = {}
+        self._links: dict[str, str] | None = None
+        self._blobs: dict[str, bytes] = {}
 
     def _list(self) -> dict[str, str]:
         raise NotImplementedError
@@ -117,18 +122,60 @@ class _GitTreeSource:
     def _show(self, path: str) -> bytes:
         return git(self.repo, "show", "--no-textconv", "--end-of-options", self._show_spec(path))
 
+    def _cat_blobs(self, oids: list[str], max_size: int) -> dict[str, bytes]:
+        """Blobs of at most max_size bytes, read with two git calls in total. Others are left out."""
+        if not oids:
+            return {}
+        try:
+            check = git(self.repo, "cat-file", "--batch-check", input="".join(o + "\n" for o in oids).encode())
+            small = []
+            for line in check.decode("ascii", "replace").splitlines():
+                f = line.split()
+                if len(f) == 3 and f[1] == "blob" and f[2].isdigit() and int(f[2]) <= max_size:
+                    small.append(f[0])
+            if not small:
+                return {}
+            out = git(self.repo, "cat-file", "--batch", input="".join(o + "\n" for o in small).encode())
+            blobs: dict[str, bytes] = {}
+            i = 0
+            while i < len(out):
+                nl = out.index(b"\n", i)
+                f = out[i:nl].split()
+                size = int(f[2])
+                blobs[f[0].decode("ascii")] = out[nl + 1:nl + 1 + size]
+                i = nl + 1 + size + 1
+            return blobs
+        except (GitError, ValueError, IndexError):
+            return {}  # fall back to one read per file
+
+    def _link_texts(self) -> dict[str, str]:
+        """Every link text of the tree, read in one batch (not one git call per link)."""
+        if self._links is None:
+            modes = self._mode_map()
+            want = {p: o for p, o in self._oids.items() if modes.get(p) == "120000"}
+            blobs = self._cat_blobs(sorted(set(want.values())), LINK_TEXT_MAX)
+            self._links = {p: _text(blobs[o]) for p, o in want.items() if o in blobs}
+        return self._links
+
     def readlink(self, path: str) -> str | None:
-        """Link text of a mode-120000 entry: the blob content."""
+        """Link text of a mode-120000 entry (the blob content); None if absent or oversized."""
         if not self.is_symlink(path):
             return None
-        try:
-            return _text(self._show(path))
-        except GitError:
-            return None
+        return self._link_texts().get(path)
+
+    def prefetch(self, paths: list[str], max_size: int) -> None:
+        """Read the regular files among paths in one batch; read() then serves them from memory."""
+        modes = self._mode_map()
+        want = {p: self._oids[p] for p in paths
+                if p in self._oids and modes.get(p) in ("100644", "100755") and p not in self._blobs}
+        blobs = self._cat_blobs(sorted(set(want.values())), max_size)
+        self._blobs.update((p, blobs[o]) for p, o in want.items() if o in blobs)
 
     def read(self, path: str) -> bytes:
         if self.is_symlink(path):
             return b""
+        if path in self._blobs:
+            return self._blobs[path]
         return self._show(path)
 
 
@@ -149,7 +196,10 @@ class GitRefSource(_GitTreeSource):
             if not rec:
                 continue
             meta, _, path = rec.partition(b"\t")
-            modes[_text(path)] = meta.split(b" ", 1)[0].decode("ascii", "replace")
+            fields = meta.split(b" ")  # mode type oid
+            modes[_text(path)] = fields[0].decode("ascii", "replace")
+            if len(fields) >= 3:
+                self._oids[_text(path)] = fields[2].decode("ascii", "replace")
         return modes
 
     def _show_spec(self, path: str) -> str:
@@ -171,9 +221,13 @@ class IndexSource(_GitTreeSource):
             fields = meta.split(b" ")
             if len(fields) >= 3 and fields[2] != b"0":
                 # unmerged entry: keep first seen
-                modes.setdefault(_text(path), fields[0].decode("ascii", "replace"))
+                if _text(path) not in modes:
+                    modes[_text(path)] = fields[0].decode("ascii", "replace")
+                    self._oids[_text(path)] = fields[1].decode("ascii", "replace")
                 continue
             modes[_text(path)] = fields[0].decode("ascii", "replace")
+            if len(fields) >= 2:
+                self._oids[_text(path)] = fields[1].decode("ascii", "replace")
         return modes
 
     def _show_spec(self, path: str) -> str:

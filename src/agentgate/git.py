@@ -29,12 +29,12 @@ def check_ref(ref: str) -> str:
     return ref
 
 
-def _run(repo: Path, *args: str) -> bytes:
+def _run(repo: Path, *args: str, input: bytes | None = None) -> bytes:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
     cmd = ["git", *_SAFE_CONFIG, "--no-optional-locks", "-C", str(repo), *args]
     try:
-        r = subprocess.run(cmd, capture_output=True, env=env, shell=False)
+        r = subprocess.run(cmd, capture_output=True, env=env, shell=False, input=input)
     except OSError as e:
         raise GitError(f"git {args[0] if args else ''} failed: {e}") from e
     if r.returncode != 0:
@@ -47,8 +47,8 @@ def _run(repo: Path, *args: str) -> bytes:
     return r.stdout
 
 
-def git(repo: Path, *args: str) -> bytes:
-    return _run(repo, *args)
+def git(repo: Path, *args: str, input: bytes | None = None) -> bytes:
+    return _run(repo, *args, input=input)
 
 
 def _text(b: bytes) -> str:

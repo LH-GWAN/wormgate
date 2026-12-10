@@ -30,7 +30,8 @@ _OS_BLOCKS = ("windows", "osx", "linux")
 # a resolved symlink of these kinds is AW011 MEDIUM unless it is in a tool folder or a node target
 _MEDIUM_LINK_KINDS = frozenset({"instruction", "package_json"})
 # link texts read per source; past it, links stay unresolved and AG-LIMIT is reported
-LINK_BUDGET = 256
+# link texts are cheap to read (one batched git call), so links share the file bound
+LINK_BUDGET = MAX_FILES
 
 
 def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> Finding:
@@ -397,6 +398,9 @@ def build_graph(source: FileSource) -> Graph:
             "limit"))
         items = items[:MAX_FILES]
 
+    prefetch = getattr(source, "prefetch", None)
+    if prefetch is not None:  # git sources: one batched read instead of one git call per file
+        prefetch(sorted({real for _, _, real in items if real is not None}), CONFIG_LIMIT)
     resolved_hashes: dict[str, str] = {}
     for path, kind, real in items:
         if real is None:

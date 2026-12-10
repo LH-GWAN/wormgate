@@ -6,11 +6,13 @@ import subprocess
 
 import pytest
 
+from agentgate.cli import main
 from agentgate.collect import build_graph
 from agentgate.diff import run_diff
 from agentgate.model import Severity, fingerprint
 from agentgate.rules import evaluate
 from agentgate.scan import run_scan
+from agentgate.sources import GitRefSource
 from helpers import commit_all, init_repo, write_tree
 
 
@@ -598,3 +600,74 @@ def test_m1_git_hook_target_edit_under_dir_link_is_reported(tmp_path):
         [("100644", "cfg/hooks/x.mjs", b"require('child_process').exec('id')\n")])
     fs = run_diff(repo, "main", "pr")
     assert ("AG-CHANGED", ".claude/hooks/x.mjs") in {(f.rule, f.path) for f in fs}
+
+
+# --- monorepo scale: many ordinary instruction links must not trip the resolution limit ----------
+
+
+def _monorepo(tmp_path, n):
+    repo = init_repo(tmp_path)
+    write_tree(repo, {"CLAUDE.md": "shared rules\n", "README.md": "x"})
+    commit_all(repo, "base")
+    _g(repo, "checkout", "-q", "-b", "pr")
+    sha = _g(repo, "hash-object", "-w", "--stdin", inp=b"../../CLAUDE.md").decode().strip()
+    lines = "".join(f"120000 {sha}\tpackages/p{i}/CLAUDE.md\n" for i in range(n))
+    _g(repo, "update-index", "--index-info", inp=lines.encode())
+    _g(repo, "commit", "-q", "-m", "pr")
+    return repo
+
+
+def test_monorepo_300_instruction_links_pass_default_gate(tmp_path):
+    repo = _monorepo(tmp_path, 300)
+    fs = run_diff(repo, "main", "pr")
+    assert not any(f.rule == "AG-LIMIT" for f in fs)
+    assert {s for _, s in aw011(fs)} == {Severity.MEDIUM}
+    assert len(aw011(fs)) == 300
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 0
+
+
+def test_git_link_texts_read_in_one_batch(tmp_path, monkeypatch):
+    import agentgate.git as gitmod
+    repo = _monorepo(tmp_path, 50)
+    calls = []
+    real = gitmod._run
+
+    def spy(r, *args, **kw):
+        calls.append(args[0] if args else "")
+        return real(r, *args, **kw)
+
+    monkeypatch.setattr(gitmod, "_run", spy)
+    src = GitRefSource(repo, "pr")
+    texts = {p: src.readlink(p) for p in src.paths() if src.is_symlink(p)}
+    assert len(texts) == 50 and set(texts.values()) == {"../../CLAUDE.md"}
+    assert calls.count("show") == 0
+    assert calls.count("cat-file") <= 2
+
+
+def test_oversized_link_blob_is_not_read(tmp_path):
+    repo = init_repo(tmp_path)
+    write_tree(repo, {"README.md": "x"})
+    commit_all(repo, "base")
+    _g(repo, "checkout", "-q", "-b", "pr")
+    _index_entry(repo, "120000", "CLAUDE.md", b"a" * 100_000)
+    _g(repo, "commit", "-q", "-m", "pr")
+    src = GitRefSource(repo, "pr")
+    assert src.readlink("CLAUDE.md") is None
+    assert ("CLAUDE.md", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+
+
+def test_git_files_read_in_one_batch(tmp_path, monkeypatch):
+    import agentgate.git as gitmod
+    repo = _monorepo(tmp_path, 40)
+    calls = []
+    real = gitmod._run
+
+    def spy(r, *args, **kw):
+        calls.append(args[0] if args else "")
+        return real(r, *args, **kw)
+
+    monkeypatch.setattr(gitmod, "_run", spy)
+    g = build_graph(GitRefSource(repo, "pr"))
+    assert len([d for d in g.documents if d.path.endswith("CLAUDE.md")]) == 41
+    assert calls.count("show") == 0
+    assert calls.count("cat-file") <= 4

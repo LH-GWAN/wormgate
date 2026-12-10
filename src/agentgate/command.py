@@ -15,7 +15,11 @@ _FLAG_PATTERNS: dict[str, list[str]] = {
         r"python[0-9.]*\s+-c\b",
         r"\b(sh|bash|zsh)\s+-c\b",
     ],
-    "pipe_shell": [r"\|\s*(sh|bash|zsh|pwsh|powershell|iex)\b"],
+    # piped into a shell or interpreter (optionally by path: | /bin/sh), or bash <(curl ...)
+    "pipe_shell": [
+        r"\|\s*(\S*/)?(sh|bash|zsh|pwsh|powershell|iex|node|python3?|perl)\b",
+        r"<\(\s*(curl|wget)\b",
+    ],
     "decode_exec": [
         r"base64\s+(-d|--decode)",
         r"(powershell|pwsh)(\.exe)?\s+.*-(e|enc|encodedcommand)\b",
@@ -106,10 +110,19 @@ def _variants(norm: str) -> list[str]:
 
 
 def _norm_candidates(cmd: str):
+    """(raw, cleaned) normalized forms of each candidate; either may be None (outside the repo).
+
+    The raw form is tried first, so a file literally named `setup.mjs,` still resolves.
+    """
     for cand in _candidates(cmd):
-        norm = _normalize(_clean(cand))
-        if norm is not None:
-            yield norm
+        raw, clean = _normalize(cand), _normalize(_clean(cand))
+        if raw is not None or clean is not None:
+            yield raw, clean
+
+
+def _resolve_pair(raw: str | None, clean: str | None, paths: dict[str, str]) -> str | None:
+    return (_resolve(raw, paths) if raw is not None else None) or (
+        _resolve(clean, paths) if clean is not None else None)
 
 
 def _resolve(norm: str, paths: dict[str, str]) -> str | None:
@@ -122,8 +135,8 @@ def _resolve(norm: str, paths: dict[str, str]) -> str | None:
 
 def repo_refs(cmd: str, paths: dict[str, str]) -> list[str]:
     out: list[str] = []
-    for norm in _norm_candidates(cmd):
-        orig = _resolve(norm, paths)
+    for raw, clean in _norm_candidates(cmd):
+        orig = _resolve_pair(raw, clean, paths)
         if orig is not None and orig not in out:
             out.append(orig)
     return out
@@ -136,16 +149,16 @@ def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
     """
     out: list[str] = []
     seen: set[str] = set()
-    for norm in _norm_candidates(cmd):
-        parts = norm.split("/")
-        if len(parts) < 2 or parts[0].lower() not in TOOL_DIRS:
-            continue
-        ref = _resolve(norm, paths) if paths else None
+    for raw, clean in _norm_candidates(cmd):
+        ref = _resolve_pair(raw, clean, paths) if paths else None
         if ref is None:
             # a missing path with a shell separator inside (a.js|cat): its pieces are candidates too
-            if _MID_SEP.search(norm):
+            if clean is None or _MID_SEP.search(clean):
                 continue
-            ref = norm
+            ref = clean
+        parts = ref.split("/")
+        if len(parts) < 2 or parts[0].lower() not in TOOL_DIRS:
+            continue
         if ref.lower() not in seen:
             seen.add(ref.lower())
             out.append(ref)
@@ -154,3 +167,40 @@ def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
 
 def flags(cmd: str) -> set[str]:
     return {name for name, res in _FLAG_RES.items() if any(r.search(cmd) for r in res)}
+
+
+def owner_dir(path: str) -> str:
+    """Tool folder that owns a config file: the nearest tool-folder component of its path.
+
+    A `.mcp.json` outside any tool folder is Claude Code's project MCP file (owner `.claude`).
+    Returns "" when no owner applies, so every tool-folder reference counts as crossing.
+    """
+    parts = path.lower().split("/")
+    for c in reversed(parts[:-1]):
+        if c in TOOL_DIRS:
+            return c
+    return ".claude" if parts[-1] == ".mcp.json" else ""
+
+
+def _top_tool(path: str) -> str:
+    first = path.split("/", 1)[0].lower()
+    return first if first in TOOL_DIRS else ""
+
+
+def crossings(path: str, command: str, targets: tuple[str, ...] | list[str], paths: dict[str, str],
+              real_paths: dict[str, str] | None = None) -> dict[str, str]:
+    """Targets of a command (in config file `path`) that lie in another tool folder: lowercase -> spelling.
+
+    Paths read through links are compared by their link (virtual) path and by their real path: the
+    command crosses when the tool folders of target and owner, virtual or real, are not all one folder.
+    """
+    real = real_paths or {}
+    rp = real.get(path.lower())
+    owners = {x for x in (owner_dir(path), owner_dir(rp) if rp else "") if x}
+    out: dict[str, str] = {}
+    for t in [*targets, *tool_dir_refs(command, paths)]:
+        rt = real.get(t.lower())
+        folders = {x for x in (_top_tool(t), _top_tool(rt) if rt else "") if x}
+        if folders and (not owners or len(owners | folders) > 1):
+            out.setdefault(t.lower(), t)
+    return out

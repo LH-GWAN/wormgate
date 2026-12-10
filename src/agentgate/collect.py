@@ -8,8 +8,8 @@ import posixpath
 import re
 import shlex
 
-from .command import join_command, repo_refs
-from .discover import classify, discover, in_tool_dir
+from .command import crossings, join_command, repo_refs
+from .discover import TOOL_DIRS, classify, discover, in_tool_dir
 from .git import GitError
 from .model import Document, Finding, Graph, Link, Node, Severity, fingerprint
 from .parsers import (
@@ -40,7 +40,8 @@ def _failure_severity(path: str, kind: str) -> Severity:
     """AG-PARSE / AG-LIMIT severity for a discovered file.
 
     A package.json below the repo root (vendored, test fixture) only feeds npm-task script lookup,
-    and an unresolvable script already falls back to an `npm run X` node, so nothing is hidden: INFO.
+    and an unresolvable script already falls back to an `npm run X` node: INFO. build_graph raises it
+    back to HIGH when a task's npm lookup resolves to that package.json.
     """
     return Severity.INFO if kind == "package_json" and "/" in path else Severity.HIGH
 
@@ -147,8 +148,11 @@ def _task_deps(t: dict) -> list[str]:
     return out
 
 
-def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[tuple[Node, str]]:
+def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object],
+                pkg_refs: set[str] | None = None) -> list[tuple[Node, str]]:
+    """folderOpen task nodes. `pkg_refs` collects the (lowercase) package.json paths npm lookups used."""
     out: list[tuple[Node, str]] = []
+    refs = pkg_refs if pkg_refs is not None else set()
     tasks = data.get("tasks")
     if not isinstance(tasks, list):
         return out
@@ -160,6 +164,7 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
         rel = ws + "package.json"
         if isinstance(sub, str) and sub.strip("/"):
             rel = posixpath.normpath(ws + sub.strip("/") + "/package.json")
+        refs.add(rel.lower())
         return pkg_scripts.get(rel.lower())
 
     def command_of(t: dict) -> str:
@@ -208,6 +213,7 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object]) -> list[t
             idk = f"{root_id}.dependsOn:{label}"
             idx = by_label.get(label, [])
             if not idx and label.startswith("npm: "):
+                refs.add((ws + "package.json").lower())
                 c = _npm_command(label[5:], pkg_scripts.get((ws + "package.json").lower()))
                 out.append((Node("trigger", "vscode", path, key, c, "folderOpen", id_key=idk), ""))
             for j in idx:
@@ -233,13 +239,14 @@ def _mcp_nodes(path: str, data: dict, root: str, tool: str) -> list[tuple[Node, 
     return out
 
 
-def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object]) -> list[Node]:
+def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object],
+               pkg_refs: set[str] | None = None) -> list[Node]:
     if not isinstance(data, dict):
         return []
     if kind == "claude_settings":
         found = _claude_nodes(path, data)
     elif kind == "vscode_tasks":
-        found = _task_nodes(path, data, pkg_scripts)
+        found = _task_nodes(path, data, pkg_scripts, pkg_refs)
     elif kind == "mcp_json":
         found = _mcp_nodes(path, data, "mcpServers", "mcp")
     elif kind == "vscode_mcp":
@@ -249,6 +256,22 @@ def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object
     else:
         found = []
     return [n for n, _ in found]
+
+
+_SCRIPT_LINK_EXTS = (".js", ".mjs", ".cjs", ".ts", ".sh", ".ps1", ".py", ".bat", ".cmd")
+
+
+def _tool_folder(path: str, include_last: bool) -> str:
+    """Nearest tool-folder component of a path ("" if none); the last component only for directories."""
+    parts = path.lower().split("/")
+    for c in reversed(parts if include_last else parts[:-1]):
+        if c in TOOL_DIRS:
+            return c
+    return ""
+
+
+def _is_script(*paths: str) -> bool:
+    return any(classify(p) == "config_script" or p.lower().endswith(_SCRIPT_LINK_EXTS) for p in paths)
 
 
 def _link_target(link: str, text: str | None) -> str | None:
@@ -356,6 +379,8 @@ def build_graph(source: FileSource) -> Graph:
     owner: dict[str, str] = {}  # document path read through a link -> that link
     virtual_real: dict[str, str] = {}  # virtual path below a directory link -> real path
     items: list[tuple[str, str, str | None]] = []  # (document path, kind, path to read; None: skip)
+    link_kind: dict[str, str] = {}  # resolved link -> "file" | "dir"
+    nested_real: dict[str, str] = {}  # nested link at its virtual path -> the real link
     for link in sorted(symlinks):
         info = links[link] = Link(link_text(link), Severity.HIGH)
         if info.text is None:
@@ -368,6 +393,7 @@ def build_graph(source: FileSource) -> Graph:
             continue
         if kind == "file":
             info.resolved = real
+            link_kind[link] = "file"
             if link in kinds:
                 owner[link] = link
                 items.append((link, kinds[link], real))
@@ -375,6 +401,7 @@ def build_graph(source: FileSource) -> Graph:
         if classify(link) is not None:  # a config or instruction path cannot be a directory
             continue
         info.resolved = real or "."
+        link_kind[link] = "dir"
         prefix = real + "/" if real else ""
         for p in sorted_paths[bisect.bisect_left(sorted_paths, prefix):]:
             if not p.startswith(prefix):
@@ -383,6 +410,7 @@ def build_graph(source: FileSource) -> Graph:
             if not plain(p):
                 if source.is_symlink(p):
                     nested[virtual] = Link(link_text(p), Severity.HIGH)
+                    nested_real[virtual] = p
                 else:
                     gitlinks.add(virtual)
                 continue
@@ -449,12 +477,18 @@ def build_graph(source: FileSource) -> Graph:
 
     pkg_scripts = {d.path.lower(): d.data.get("scripts") for d in documents
                    if d.kind == "package_json" and isinstance(d.data, dict)}
+    pkg_refs: set[str] = set()
     for d in documents:
-        nodes.extend(_nodes_for(d.path, d.kind, d.data, pkg_scripts))
+        nodes.extend(_nodes_for(d.path, d.kind, d.data, pkg_scripts, pkg_refs))
+    # a package.json that a task's npm lookup resolves to feeds an auto-run command: its parse and
+    # size failures hide that command, so they stay HIGH (INFO is for package.json nothing uses)
+    for f in findings:
+        if f.rule in ("AG-PARSE", "AG-LIMIT") and f.severity == Severity.INFO and f.path.lower() in pkg_refs:
+            f.severity = Severity.HIGH
 
     # node targets also resolve to files under a directory link (read from their real path)
     ref_paths = dict(paths)
-    for v in virtual_real:
+    for v in [*virtual_real, *nested]:  # a nested link is a target too (never followed)
         ref_paths.setdefault(v.lower(), v)
     final: list[Node] = []
     seen: set[str] = set()
@@ -488,10 +522,48 @@ def build_graph(source: FileSource) -> Graph:
     # a link whose one-hop in-repo resolution succeeded is AW011 MEDIUM, in tool folders too: its
     # content is analysed under the link path and the outcome is in the fingerprint. Unresolved links,
     # links that are node targets (never followed) and gitlinks stay HIGH.
-    targeted = {t.lower() for n in final for t in n.targets}
+    real_paths = {v.lower(): r for v, r in virtual_real.items()}
+    real_paths.update((lk.lower(), links[lk].resolved) for lk, k in link_kind.items() if k == "file")
+    # a nested link in a mapped directory takes the resolution of its real counterpart, if that
+    # resolved and the virtual path is an instruction file or no config kind (config kinds stay HIGH)
+    for virtual, real_link in nested_real.items():
+        ri = links.get(real_link)
+        if ri is None or ri.resolved is None or classify(virtual) not in ("instruction", None):
+            continue
+        ni = links[virtual]
+        ni.resolved, ni.target_hashes = ri.resolved, dict(ri.target_hashes)
+        link_kind[virtual] = link_kind[real_link]
+        if link_kind[virtual] == "file":
+            real_paths[virtual.lower()] = ri.resolved
+
+    targets = {t.lower() for n in final for t in n.targets}
+    crossed: set[str] = set()  # node paths and targets of commands that cross tool folders
+    for n in final:
+        cr = crossings(n.path, n.command, n.targets, paths, real_paths)
+        if cr:
+            crossed.add(n.path.lower())
+            crossed.update(cr)
+
+    def under(link: str, ps: set[str]) -> bool:
+        low = link.lower()
+        return low in ps or any(p.startswith(low + "/") for p in ps)
+
+    # a link whose one-hop in-repo resolution succeeded is AW011 MEDIUM, in tool folders too: its
+    # content is analysed under the link path and the outcome is in the fingerprint. HIGH stay:
+    # unresolved links, gitlinks, links that a node target equals or lies under (never followed),
+    # a file link to a script in another tool folder, and a directory link into another tool folder
+    # that a cross-tool command goes through.
     for link, info in links.items():
-        if info.resolved is not None and link.lower() not in targeted:
-            info.severity = Severity.MEDIUM
+        if info.resolved is None or under(link, targets):
+            continue
+        cross = _tool_folder(link, link_kind.get(link) == "dir")
+        real_folder = _tool_folder(info.resolved, link_kind.get(link) == "dir")
+        if cross and real_folder and real_folder != cross:
+            if link_kind.get(link) == "file" and _is_script(link, info.resolved):
+                continue
+            if link_kind.get(link) == "dir" and under(link, crossed):
+                continue
+        info.severity = Severity.MEDIUM
     if over_limit[0]:
         findings.append(_finding(
             "AG-LIMIT", Severity.HIGH, ".",
@@ -499,4 +571,4 @@ def build_graph(source: FileSource) -> Graph:
             "symlinked folders; the rest were not resolved", "symlink-limit"))
 
     return Graph(source.name, documents, final, findings, hashes, symlinks, paths, gitlinks, raw_hashes,
-                 target_texts, links)
+                 target_texts, links, real_paths)

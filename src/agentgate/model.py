@@ -104,3 +104,6 @@ class Graph:
     target_texts: dict[str, str] = field(default_factory=dict)
     # details for entries of `symlinks` (missing entry: HIGH, link text unknown)
     links: dict[str, Link] = field(default_factory=dict)
+    # lowercase path read through a resolved link (a file link, or a file below a directory link)
+    # -> its real path; AW003 uses it so a link cannot hide which tool folder a script is in
+    real_paths: dict[str, str] = field(default_factory=dict)

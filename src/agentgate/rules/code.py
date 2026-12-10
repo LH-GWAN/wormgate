@@ -5,7 +5,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from agentgate.command import flags, join_command, tool_dir_refs
+from agentgate.command import crossings, flags, join_command
 from agentgate.discover import TOOL_DIRS
 from agentgate.model import Finding, Graph, Link, Node, Severity, fingerprint
 from agentgate.rules.declarative import META as DECL_META
@@ -51,17 +51,6 @@ def _command_label(n: Node) -> str:
     return "statusLine command" if n.event == "statusLine" else f"{n.event} hook command"
 
 
-def _owner_dir(path: str) -> str:
-    """Tool folder that owns a config file: the nearest tool-folder component of its path.
-
-    A `.mcp.json` outside any tool folder is Claude Code's project MCP file (owner `.claude`).
-    Returns "" when no owner applies, so every tool-folder reference counts as crossing.
-    """
-    parts = path.lower().split("/")
-    for c in reversed(parts[:-1]):
-        if c in TOOL_DIRS:
-            return c
-    return ".claude" if parts[-1] == ".mcp.json" else ""
 _LONG_LINE = 100_000
 
 
@@ -202,24 +191,22 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
             if "network" in flags(n.command):
                 out.append(_node_finding(graph, "AW010", n, f"helper uses the network: {n.command}"))
         fl = flags(n.command)
-        if fl & _DOWNLOAD_DECODE:
+        # inline code that also touches the network downloads what it runs: sh -c "$(curl ...)"
+        if fl & _DOWNLOAD_DECODE or {"inline_exec", "network"} <= fl:
             out.append(_node_finding(graph, "AW006", n,
                                      f"{_command_label(n)} downloads or decodes code and runs it: {n.command}"))
         elif "inline_exec" in fl:
             f = _node_finding(graph, "AW006", n, f"{_command_label(n)} runs inline code: {n.command}")
             f.severity = Severity.MEDIUM
             out.append(f)
-        owner = _owner_dir(n.path)
-        crossing: dict[str, str] = {}
-        for t in [*n.targets, *tool_dir_refs(n.command, graph.paths)]:
-            first = t.split("/", 1)[0].lower()
-            if first in TOOL_DIRS and first != owner:
-                crossing.setdefault(t.lower(), t)
-        for low, t in crossing.items():
-            first = low.split("/", 1)[0]
+        for low, t in crossings(n.path, n.command, n.targets, graph.paths, graph.real_paths).items():
+            real = graph.real_paths.get(low)
+            rtop = real.split("/", 1)[0].lower() if real else ""
+            first = rtop if rtop in TOOL_DIRS else low.split("/", 1)[0]
+            via = f"; real path {real}" if real and real.lower() != low else ""
             out.append(_node_finding(
                 graph, "AW003", n,
-                f"{n.event} hook in {n.path} runs {t} (crosses into {first}/)",
+                f"{n.event} hook in {n.path} runs {t} (crosses into {first}/{via})",
                 f"{n.id}:{low}"))
         if "skip_perms" in flags(n.command):
             out.append(_node_finding(graph, "AW015", n, f"command skips permission prompts: {n.command}"))

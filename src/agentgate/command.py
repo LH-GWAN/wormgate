@@ -51,6 +51,27 @@ def _unquote(s: str) -> str:
     return s
 
 
+_TRAIL_PUNCT = ";)&|,"
+_MID_SEP = re.compile(r"[;&|<>`]")
+
+
+def _clean(tok: str) -> str:
+    """Strip unmatched leading/trailing quotes and trailing shell punctuation from a token.
+
+    The whitespace split of `sh -c 'exec node a.js'` yields `a.js'`; without this it would be a
+    second, phantom reference next to `a.js`.
+    """
+    while True:
+        prev = tok
+        tok = _unquote(tok.rstrip(_TRAIL_PUNCT))
+        if tok and tok[-1] in "'\"" and tok[0] != tok[-1]:
+            tok = tok[:-1]
+        if tok and tok[0] in "'\"" and tok[-1] != tok[0]:
+            tok = tok[1:]
+        if tok == prev:
+            return tok
+
+
 def _candidates(cmd: str, depth: int = 0):
     for tok in tokens(cmd) + cmd.split():
         tok = _unquote(tok)
@@ -86,7 +107,7 @@ def _variants(norm: str) -> list[str]:
 
 def _norm_candidates(cmd: str):
     for cand in _candidates(cmd):
-        norm = _normalize(cand)
+        norm = _normalize(_clean(cand))
         if norm is not None:
             yield norm
 
@@ -119,7 +140,12 @@ def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
         parts = norm.split("/")
         if len(parts) < 2 or parts[0].lower() not in TOOL_DIRS:
             continue
-        ref = (_resolve(norm, paths) if paths else None) or norm
+        ref = _resolve(norm, paths) if paths else None
+        if ref is None:
+            # a missing path with a shell separator inside (a.js|cat): its pieces are candidates too
+            if _MID_SEP.search(norm):
+                continue
+            ref = norm
         if ref.lower() not in seen:
             seen.add(ref.lower())
             out.append(ref)

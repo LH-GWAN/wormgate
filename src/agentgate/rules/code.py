@@ -22,7 +22,8 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
     RuleMeta("AW003", Severity.HIGH, "Trigger runs a file in another tool's config folder", _WORM),
     RuleMeta("AW004", Severity.HIGH, "Config or target script matches a worm payload indicator", _WORM),
     RuleMeta("AW005", Severity.HIGH, "Project-controlled MCP servers are trusted automatically", _TRUSTFALL),
-    RuleMeta("AW006", Severity.HIGH, "Auto-run command uses inline or download execution", _TRUSTFALL),
+    # HIGH for download-and-run / decode-and-run; inline code alone (sh -c, node -e) is MEDIUM
+    RuleMeta("AW006", Severity.HIGH, "Command runs downloaded, decoded or inline code", _TRUSTFALL),
     RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses the network", _SETTINGS),
     RuleMeta("AW011", Severity.MEDIUM,
              "Local Claude settings committed, or config path is a symlink or submodule", _SETTINGS),
@@ -36,7 +37,18 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
 
 _ALL_META = {**DECL_META, **META}
 
-_INLINE = frozenset({"inline_exec", "pipe_shell", "decode_exec"})
+_DOWNLOAD_DECODE = frozenset({"pipe_shell", "decode_exec"})
+
+
+def _command_label(n: Node) -> str:
+    """What runs the command, for messages: MCP servers are never called auto-run."""
+    if n.kind == "mcp":
+        return "MCP server command"
+    if n.kind == "helper":
+        return f"{n.event} command"
+    if n.tool == "vscode":
+        return "folderOpen task command"
+    return "statusLine command" if n.event == "statusLine" else f"{n.event} hook command"
 
 
 def _owner_dir(path: str) -> str:
@@ -170,9 +182,14 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
             out.append(_node_finding(graph, "AS002", n, f"helper runs: {n.command}"))
             if "network" in flags(n.command):
                 out.append(_node_finding(graph, "AW010", n, f"helper uses the network: {n.command}"))
-        if flags(n.command) & _INLINE:
+        fl = flags(n.command)
+        if fl & _DOWNLOAD_DECODE:
             out.append(_node_finding(graph, "AW006", n,
-                                     f"auto-run command uses inline/download execution: {n.command}"))
+                                     f"{_command_label(n)} downloads or decodes code and runs it: {n.command}"))
+        elif "inline_exec" in fl:
+            f = _node_finding(graph, "AW006", n, f"{_command_label(n)} runs inline code: {n.command}")
+            f.severity = Severity.MEDIUM
+            out.append(f)
         owner = _owner_dir(n.path)
         crossing: dict[str, str] = {}
         for t in [*n.targets, *tool_dir_refs(n.command, graph.paths)]:

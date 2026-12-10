@@ -96,7 +96,7 @@ The hook runs `agentgate diff --base HEAD --index` and checks only the staged ch
 | AW003 | high | Trigger runs a file in another tool's config folder | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
 | AW004 | high | Config or target script matches a worm payload indicator | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
 | AW005 | high | Project-controlled MCP servers are trusted automatically | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
-| AW006 | high | Auto-run command uses inline or download execution | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
+| AW006 | high | Command runs downloaded, decoded or inline code | [link](https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/) |
 | AW007 | high | Environment override redirects traffic or code loading | [link](https://thehackernews.com/2026/02/claude-code-flaws-allow-remote-code.html) |
 | AW008 | high | Permission prompts are bypassed | [link](https://raxe.ai/labs/advisories/RAXE-2026-040) |
 | AW013 | high | Hidden Unicode in instruction file | [link](https://thehackernews.com/2025/03/new-rules-file-backdoor-attack-lets.html) |

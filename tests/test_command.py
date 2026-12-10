@@ -89,3 +89,17 @@ def test_tool_dir_refs_regardless_of_existence():
 
 def test_tool_dir_refs_prefers_existing_spelling():
     assert tool_dir_refs("node .vscode/setup", P) == [".vscode/setup.mjs"]
+
+
+# --- R4: unmatched quotes and trailing shell punctuation are stripped -----------------------
+
+
+@pytest.mark.parametrize("cmd", [
+    "sh -c 'exec node .vscode/setup.mjs'", "sh -c \"node .vscode/setup.mjs\"",
+    "bash -c '(node .vscode/setup.mjs)'", "node .vscode/setup.mjs,", "node .vscode/setup.mjs&",
+    "sh -c 'node .vscode/setup.mjs;'", "sh -c 'node .vscode/setup.mjs|cat'", "x='.vscode/setup.mjs'",
+])
+def test_tool_dir_refs_strip_stray_quotes_and_punctuation(cmd):
+    assert tool_dir_refs(cmd) == [".vscode/setup.mjs"]
+    assert tool_dir_refs(cmd, P) == [".vscode/setup.mjs"]
+    assert repo_refs(cmd, P) == [".vscode/setup.mjs"]

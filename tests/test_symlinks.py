@@ -133,16 +133,19 @@ def _pr_repo(tmp_path, files, entries):
 
 
 def test_diff_symlinked_settings_in_pr(tmp_path):
+    # R1: the resolved link itself is MEDIUM; the worm hook read through it is HIGH at the link path
     repo = _pr_repo(tmp_path, {"docs/s.json": hook("node .vscode/setup.mjs"), ".vscode/setup.mjs": "1"},
                     [("120000", ".claude/settings.json", b"../docs/s.json")])
     fs = run_diff(repo, "main", "pr")
-    assert (".claude/settings.json", Severity.HIGH) in aw011(fs)
+    assert (".claude/settings.json", Severity.MEDIUM) in aw011(fs)
+    assert (".claude/settings.json", Severity.HIGH) in {(f.path, f.severity) for f in fs if f.rule == "AW003"}
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
 
 
 def test_diff_symlinked_vscode_folder_in_pr(tmp_path):
     repo = _pr_repo(tmp_path, {"cfg/tasks.json": "{}", ".claude/setup.mjs": "1"},
                     [("120000", ".vscode", b"cfg")])
-    assert (".vscode", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+    assert (".vscode", Severity.MEDIUM) in aw011(run_diff(repo, "main", "pr"))  # R1: resolved
 
 
 def test_diff_gitlink_in_tool_folder(tmp_path):
@@ -200,10 +203,11 @@ def test_package_json_link_is_medium_and_scanned():
     assert "packages/a/package.json" in {f.path for f in fs if f.rule == "AW015"}
 
 
-def test_instruction_link_inside_tool_folder_stays_high():
+def test_instruction_link_inside_tool_folder_resolved_is_medium():
+    # R1: a resolved link is MEDIUM in tool folders too; its content is scanned at the link path
     src = TextLinkSource({"docs/x.md": "x"}, links={".cursor/rules/x.mdc": "../../docs/x.md"})
     fs = evaluate(build_graph(src))
-    assert aw011(fs) == {(".cursor/rules/x.mdc", Severity.HIGH)}
+    assert aw011(fs) == {(".cursor/rules/x.mdc", Severity.MEDIUM)}
     [f] = [f for f in fs if f.rule == "AW011"]
     assert f.fingerprint == fingerprint("AW011", ".cursor/rules/x.mdc", "symlink:.cursor/rules/x.mdc->../../docs/x.md=>docs/x.md")
 
@@ -247,7 +251,7 @@ def test_settings_link_resolved_in_repo_is_parsed_at_link_path():
     fs = evaluate(g)
     assert ".claude/settings.json" in {f.path for f in fs if f.rule == "AW003"}
     [f] = [f for f in fs if f.rule == "AW011"]
-    assert f.severity == Severity.HIGH
+    assert f.severity == Severity.MEDIUM  # R1: resolved; the AW003 above carries the risk
     assert f.target_hashes == {"shared/claude.json": _sha(hook("node .vscode/setup.mjs"))}
 
 
@@ -260,7 +264,7 @@ def test_directory_link_maps_config_files():
     assert "cfg/notes.txt" not in src.reads
     fs = evaluate(g)
     assert {"AW002", "AW003"} <= {f.rule for f in fs if f.path == ".vscode/tasks.json"}
-    assert (".vscode", Severity.HIGH) in aw011(fs)
+    assert (".vscode", Severity.MEDIUM) in aw011(fs)  # R1: resolved
 
 
 def test_link_resolution_is_exact_case_only():
@@ -671,3 +675,65 @@ def test_git_files_read_in_one_batch(tmp_path, monkeypatch):
     assert len([d for d in g.documents if d.path.endswith("CLAUDE.md")]) == 41
     assert calls.count("show") == 0
     assert calls.count("cat-file") <= 4
+
+
+# --- R1: every resolved link is MEDIUM; unresolved links, node targets and gitlinks stay HIGH ----
+
+
+def test_r1_shared_skills_dir_link_is_medium_and_passes_gate():
+    src = TextLinkSource({".agents/skills/x/SKILL.md": "# skill\n"}, links={".claude/skills": "../.agents/skills"})
+    fs = run_scan(src)
+    assert aw011(fs) == {(".claude/skills", Severity.MEDIUM)}
+    assert _link_fp(".claude/skills", "../.agents/skills=>.agents/skills") in _fps(fs)
+    assert _high(fs) == []
+
+
+def test_r1_cursor_rule_link_into_claude_rules_is_medium():
+    src = TextLinkSource({".claude/rules/x.md": "rule"}, links={".cursor/rules/x.mdc": "../../.claude/rules/x.md"})
+    fs = run_scan(src)
+    assert aw011(fs) == {(".cursor/rules/x.mdc", Severity.MEDIUM)}
+    assert _high(fs) == []
+
+
+def test_r1_resolved_link_that_is_a_node_target_stays_high():
+    src = TextLinkSource({".claude/settings.json": hook("sh .claude/hooks/x.sh"), "scripts/x.sh": "echo"},
+                         links={".claude/hooks/x.sh": "../../scripts/x.sh"})
+    fs = evaluate(build_graph(src))
+    assert (".claude/hooks/x.sh", Severity.HIGH) in aw011(fs)
+
+
+def test_r1_worm_hook_in_dir_link_target_is_high_at_link_path():
+    src = TextLinkSource({"cfg/settings.json": hook("node .vscode/setup.mjs"), ".vscode/setup.mjs": "1"},
+                         links={".claude": "cfg"})
+    fs = evaluate(build_graph(src))
+    assert aw011(fs) == {(".claude", Severity.MEDIUM)}
+    assert (".claude/settings.json", Severity.HIGH) in {(f.path, f.severity) for f in fs if f.rule == "AW003"}
+
+
+def test_r1_worm_hook_in_file_link_target_is_high_at_link_path():
+    src = TextLinkSource({"shared/claude.json": hook("node .vscode/setup.mjs"), ".vscode/setup.mjs": "1"},
+                         links={".claude/settings.json": "../shared/claude.json"})
+    fs = run_scan(src)
+    assert aw011(fs) == {(".claude/settings.json", Severity.MEDIUM)}
+    assert (".claude/settings.json", Severity.HIGH) in {(f.path, f.severity) for f in fs if f.rule == "AW003"}
+
+
+def test_r1_gitlink_stays_high_next_to_resolved_link():
+    src = TextLinkSource({".agents/skills/x/SKILL.md": "s"}, links={".claude/skills": "../.agents/skills"},
+                         gitlinks=[".claude/plugins"])
+    assert aw011(evaluate(build_graph(src))) == {(".claude/skills", Severity.MEDIUM),
+                                                 (".claude/plugins", Severity.HIGH)}
+
+
+def test_r1_diff_pr_adding_shared_skills_link_is_medium_and_passes_gate(tmp_path):
+    repo = _base_pr_repo(tmp_path, [("100644", ".agents/skills/x/SKILL.md", b"# skill\n")],
+                         [("120000", ".claude/skills", b"../.agents/skills")])
+    fs = run_diff(repo, "main", "pr")
+    assert [(f.rule, f.path, f.severity) for f in fs] == [("AW011", ".claude/skills", Severity.MEDIUM)]
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 0
+
+
+def test_r1_diff_pr_adding_unresolved_tool_link_is_high(tmp_path):
+    repo = _base_pr_repo(tmp_path, [], [("120000", ".claude/skills", b"../../outside")])
+    assert (".claude/skills", Severity.HIGH) in aw011(run_diff(repo, "main", "pr"))
+    assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1

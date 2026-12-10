@@ -27,8 +27,6 @@ from .sources import FileSource
 _JSON_KINDS = {"claude_settings", "vscode_tasks", "vscode_settings", "mcp_json", "vscode_mcp", "package_json"}
 _CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 _OS_BLOCKS = ("windows", "osx", "linux")
-# a resolved symlink of these kinds is AW011 MEDIUM unless it is in a tool folder or a node target
-_MEDIUM_LINK_KINDS = frozenset({"instruction", "package_json"})
 # link texts read per source; past it, links stay unresolved and AG-LIMIT is reported
 # link texts are cheap to read (one batched git call), so links share the file bound
 LINK_BUDGET = MAX_FILES
@@ -476,10 +474,12 @@ def build_graph(source: FileSource) -> Graph:
     # a file read through a link is also known under its real path (baseline target_hashes pin it)
     for real, h in resolved_hashes.items():
         hashes.setdefault(real, h)
+    # a link whose one-hop in-repo resolution succeeded is AW011 MEDIUM, in tool folders too: its
+    # content is analysed under the link path and the outcome is in the fingerprint. Unresolved links,
+    # links that are node targets (never followed) and gitlinks stay HIGH.
     targeted = {t.lower() for n in final for t in n.targets}
     for link, info in links.items():
-        if (kinds.get(link) in _MEDIUM_LINK_KINDS and info.target_hashes and not in_tool_dir(link)
-                and link.lower() not in targeted):
+        if info.resolved is not None and link.lower() not in targeted:
             info.severity = Severity.MEDIUM
     if over_limit[0]:
         findings.append(_finding(

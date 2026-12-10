@@ -47,9 +47,10 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
     head_f = evaluate(head_g, iocs)
 
     base_fps = {f.fingerprint for f in base_f}
-    # a resolved instruction/package.json link (AW011 MEDIUM) is not execution surface: its content
-    # is scanned through the link and reported on its own, so the link itself is not bumped
-    plain_links = {p for p, info in head_g.links.items() if info.severity == Severity.MEDIUM}
+    # a resolved link (AW011 MEDIUM) is not execution surface: its content is scanned through the
+    # link and reported on its own, so the link itself is not bumped
+    plain_links = {p for p, info in head_g.links.items()
+                   if info.resolved is not None and info.severity == Severity.MEDIUM}
     reported: list[Finding] = []
     for f in head_f:
         if f.rule in ("AG-PARSE", "AG-LIMIT"):

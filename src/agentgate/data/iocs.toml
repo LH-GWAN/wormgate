@@ -1,6 +1,33 @@
 # Indicators of compromise for AW004. Matching is static; nothing is executed.
 strings = ["bun-v1.3.13", "__DAEMONIZED"]
 names = ["setup.mjs", "execution.js", "router_runtime.js", "Math_Symbol.js"]
-# SHA-256 of known payload files (lowercase hex). Fill from public IOC lists
-# published by StepSecurity and Elastic; do not add unverified hashes.
-sha256 = []
+# SHA-256 of known payload files (lowercase hex). Each hash is published by at least two
+# independent vendor reports (listed per entry); never add an unverified hash.
+sha256 = [
+  # bundle.js — Shai-Hulud 1.0 (Sep 2025) — https://unit42.paloaltonetworks.com/npm-supply-chain-attack/, https://www.stepsecurity.io/blog/ctrl-tinycolor-and-40-npm-packages-compromised
+  "46faab8ab153fae6e80e7cca38eab363075bb524edd79e42269217a083628f09",
+  # bun_environment.js — Shai-Hulud 2.0 (Nov 2025) — https://unit42.paloaltonetworks.com/npm-supply-chain-attack/, https://cirosec.de/en/news/a-collection-of-shai-hulud-2-0-iocs/
+  "f099c5d9ec417d4445a0328ac0ada9cde79fc37410914103ae9c609cbc0ee068",
+  # bun_environment.js (variant) — Shai-Hulud 2.0 (Nov 2025) — https://unit42.paloaltonetworks.com/npm-supply-chain-attack/, https://cirosec.de/en/news/a-collection-of-shai-hulud-2-0-iocs/
+  "62ee164b9b306250c1172583f138c9614139264f889fa99614903c12755468d0",
+  # setup_bun.js — Shai-Hulud 2.0 (Nov 2025) — https://unit42.paloaltonetworks.com/npm-supply-chain-attack/, https://cirosec.de/en/news/a-collection-of-shai-hulud-2-0-iocs/
+  "a3894003ad1d293ba96d77881ccd2071446dc3f65f434669b49b3da92421901a",
+  # Math_Symbol.js / math_init.js — ChainDrop (Aug 2026) — https://www.elastic.co/security-labs/shai-hulud-chaindrop-npm-supply-chain, https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/, https://www.stepsecurity.io/blog/chaindrop-npm-worm
+  "9fc2570b7cef51c1b8df116d144d11ff4096357be7d2c4c6367cfc2509cf1bcc",
+  # setup.mjs (dropper, 29,918 bytes) — ChainDrop — https://www.elastic.co/security-labs/shai-hulud-chaindrop-npm-supply-chain, https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/, https://www.stepsecurity.io/blog/chaindrop-npm-worm
+  "54dc7ea54a1317cca0e890a2770630cf7fa6c97813e0cb9d2caa93012b350668",
+  # setup.mjs (dropper, 11,017 bytes) — ChainDrop — https://www.elastic.co/security-labs/shai-hulud-chaindrop-npm-supply-chain, https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/, https://www.stepsecurity.io/blog/chaindrop-npm-worm
+  "fd3ca4007b225fdf8de7af4345a19179d5efa8c4bb9205f88cda806e5684b1eb",
+  # router_init.js / router_runtime.js — Mini Shai-Hulud (TanStack wave, May 2026) — https://socket.dev/blog/tanstack-npm-packages-compromised-mini-shai-hulud-supply-chain-attack, https://www.wiz.io/blog/mini-shai-hulud-strikes-again-tanstack-more-npm-packages-compromised
+  "ab4fcadaec49c03278063dd269ea5eef82d24f2124a8e15d7b90f2fa8601266c",
+  # router_init.js / tanstack_runner.js — Mini Shai-Hulud (TanStack wave, May 2026) — https://socket.dev/blog/tanstack-npm-packages-compromised-mini-shai-hulud-supply-chain-attack, https://www.wiz.io/blog/mini-shai-hulud-strikes-again-tanstack-more-npm-packages-compromised
+  "2ec78d556d696e208927cc503d48e4b5eb56b31abc2870c2ed2e98d6be27fc96",
+  # setup.mjs (Bun loader) — Mini Shai-Hulud (SAP wave, Apr 2026) — https://www.stepsecurity.io/blog/a-mini-shai-hulud-has-appeared, https://www.aikido.dev/blog/mini-shai-hulud-has-appeared
+  "4066781fa830224c8bbcc3aa005a396657f9c8f9016f9a64ad44a9d7f5f45e34",
+  # execution.js (@cap-js/sqlite 2.2.2 payload) — Mini Shai-Hulud (SAP wave, Apr 2026) — https://www.stepsecurity.io/blog/a-mini-shai-hulud-has-appeared, https://www.aikido.dev/blog/mini-shai-hulud-has-appeared
+  "6f933d00b7d05678eb43c90963a80b8947c4ae6830182f89df31da9f568fea95",
+  # setup.mjs (Bun loader, 6,780 bytes) — Mini Shai-Hulud (intercom-client 7.0.4, Apr 2026) — https://socket.dev/blog/intercom-s-npm-package-compromised-in-supply-chain-attack, https://stepsecurity.io/blog/shai-hulud-worm-pivots-to-multi-cloud-intercom-client-hijacked
+  "fe64699649591948d6f960705caac86fe99600bf76e3eae29b4517705a58f0e2",
+  # router_runtime.js (11.7 MB payload) — Mini Shai-Hulud (intercom-client 7.0.4, Apr 2026) — https://socket.dev/blog/intercom-s-npm-package-compromised-in-supply-chain-attack, https://stepsecurity.io/blog/shai-hulud-worm-pivots-to-multi-cloud-intercom-client-hijacked
+  "5ae8b2343e97cc3b2c945ec34318b63f27fa2db1e3d8fbaa78c298aa63db52ed",
+]

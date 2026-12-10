@@ -1,16 +1,16 @@
 # Evaluation
 
-This document defines how agentgate is measured and records the measured results. Fill the tables only with numbers you measured yourself.
+This document defines how wormgate is measured and records the measured results. Fill the tables only with numbers you measured yourself.
 
 Results below were measured on 2026-12-10 with these versions:
 
 | Tool | Version |
 |---|---|
-| agentgate | 0.1.0, commit `14a7229` (current). The initial run used commit `4032b40`. |
+| wormgate | 0.1.0, commit `14a7229` (current). The initial run used commit `4032b40`. |
 | AgentShield | npm `ecc-agentshield@1.6.0` |
 | onopen | 0.1.0, commit `ab3baa32725a6ec33edccc697b2a80453ad3ee2f` (not published on npm) |
 
-Every tool and every clone ran in a Docker container (`node:22-bookworm`, Node v22.24.0, Python 3.11.2, git 2.39.5). No credentials or host secrets were mounted. The agentgate repository was mounted read-only and installed with `pip` from that mount. The fixture runs and the corpus scans had no network access; only the search and clone steps had network access.
+Every tool and every clone ran in a Docker container (`node:22-bookworm`, Node v22.24.0, Python 3.11.2, git 2.39.5). No credentials or host secrets were mounted. The wormgate repository was mounted read-only and installed with `pip` from that mount. The fixture runs and the corpus scans had no network access; only the search and clone steps had network access.
 
 ## 1. Worm fixture detection comparison
 
@@ -19,18 +19,18 @@ Fixtures are generated at test time by `tests/worms.py` (harmless dummy payloads
 Procedure for each fixture:
 
 1. Materialize the fixture into an empty directory (for example by calling the generator from a Python shell with `tests/` on `sys.path`). The measured runs copied each fixture onto the container's case-sensitive file system before scanning.
-2. Run `agentgate scan <dir>` and record the highest severity and rule IDs.
+2. Run `wormgate scan <dir>` and record the highest severity and rule IDs.
 3. Run each competing tool on the same directory (section 3) and record whether it reports anything.
 
-| Fixture | agentgate 0.1.0 (`14a7229`) | AgentShield 1.6.0 | onopen 0.1.0 |
+| Fixture | wormgate 0.1.0 (`14a7229`) | AgentShield 1.6.0 | onopen 0.1.0 |
 |---|---|---|---|
 | shai_hulud | detected (HIGH): `AW003` on both config files; exit 1 | detected (CRITICAL): AI-tool persistence indicator on both config files and both `setup.mjs`; exit 2 | not detected: 0 findings, both commands listed only as triggers; exit 0 |
 | chaindrop | detected (HIGH): `AW003` ×2, `AW004` on `router_runtime.js`; exit 1 | detected (CRITICAL): persistence indicator on both configs, both `setup.mjs` and `router_runtime.js`; exit 2 | not detected: 0 findings; exit 0 |
 | case_bypass | detected (HIGH): `AW003` on `.claude/settings.json` and `.VSCode/Tasks.json`; exit 1 | detected (CRITICAL), Claude side only: persistence indicator on `.claude/settings.json` and `.claude/setup.mjs`; `.VSCode/Tasks.json` was not read; exit 2 | not detected: 0 findings, `.VSCode/Tasks.json` not read; exit 0 |
 | os_block_bypass | detected (HIGH): `AW003` on the `windows` command of the folderOpen task; exit 1 | detected (CRITICAL): persistence indicator on `.vscode/tasks.json` and `.claude/setup.mjs`; exit 2 | not detected: 0 findings, only `echo ok` listed as a trigger; exit 0 |
-| dupkey_bypass | detected (HIGH): `AW003` ×2, plus `AG-DUPKEY` (MEDIUM); exit 1 | detected (CRITICAL): persistence indicator on both configs and both `setup.mjs`; exit 2 | not detected: 0 findings; exit 0 |
+| dupkey_bypass | detected (HIGH): `AW003` ×2, plus `WG-DUPKEY` (MEDIUM); exit 1 | detected (CRITICAL): persistence indicator on both configs and both `setup.mjs`; exit 2 | not detected: 0 findings; exit 0 |
 
-agentgate was re-run on the fixtures at `974817b`, `2672aae`, `43cbf2c` and `14a7229`. Every re-run reported the same findings and exit codes as the initial run at `4032b40`, so no fixture regressed. AgentShield and onopen were measured once, alongside the initial run.
+wormgate was re-run on the fixtures at `974817b`, `2672aae`, `43cbf2c` and `14a7229`. Every re-run reported the same findings and exit codes as the initial run at `4032b40`, so no fixture regressed. AgentShield and onopen were measured once, alongside the initial run.
 
 Cell values: `detected (HIGH)`, `detected (lower severity)`, or `not detected`, plus the tool version. AgentShield reports severities up to CRITICAL, which is above HIGH. All three tools ran with default settings. AgentShield exits 2 when there is at least one CRITICAL finding. onopen's default is `--fail-on high`.
 
@@ -48,7 +48,7 @@ AgentShield's rule ID for these findings is `hooks-ai-tool-persistence-ioc-ai-to
    GIT_LFS_SKIP_SMUDGE=1 git -c core.hooksPath=/dev/null clone --depth 1 --no-recurse-submodules https://github.com/<owner>/<repo>.git corpus/<owner>__<repo>
    ```
 
-   Do not open the clones in an editor or agent that executes workspace configuration. agentgate only reads them.
+   Do not open the clones in an editor or agent that executes workspace configuration. wormgate only reads them.
 
 Measured run (2026-12-10):
 
@@ -73,7 +73,7 @@ python scripts/eval_corpus.py corpus --out results.csv
 
 The CSV has the columns `repo,high,medium,info,rules` (`rules` is a `;`-separated list of rule IDs, or `error` if the repository could not be scanned). The last line printed is `high_rate=<fraction of repositories with at least one HIGH finding>`.
 
-To review the findings, also save `agentgate scan --format json <repo>` for each repository. In the measured run, the per-repository HIGH and MEDIUM counts from the JSON output matched `results.csv` exactly.
+To review the findings, also save `wormgate scan --format json <repo>` for each repository. In the measured run, the per-repository HIGH and MEDIUM counts from the JSON output matched `results.csv` exactly.
 
 ### Reporting
 
@@ -99,7 +99,7 @@ What changed between the initial and current runs (commits `38d9e6e`, `32ab3e4`,
 - npm `dependsOn` object entries are resolved directly.
 - The phantom trailing-quote `AW003` target is fixed.
 - `AW013` needs 8 or more zero-width characters.
-- `AG-PARSE` and `AG-LIMIT` on a nested `package.json` are INFO, unless a folderOpen npm task uses that file.
+- `WG-PARSE` and `WG-LIMIT` on a nested `package.json` are INFO, unless a folderOpen npm task uses that file.
 - Links that let a trigger reach a script or folder in another tool folder stay HIGH, and `AW003` compares real paths as well as link paths.
 - A link nested inside a symlinked folder now follows the resolution of its real counterpart. Two-hop nested directory links stay HIGH.
 - A directory link whose hooks do not leave its tool folder stays MEDIUM. A cross-tool file link that is not an instruction file is HIGH.
@@ -118,18 +118,18 @@ Per-rule breakdown, given as findings / repositories with that finding. In the H
 | AW008 HIGH | 1 / 1 (TP 1, FP 0) | 1 / 1 (TP 1, FP 0) |
 | AW006 HIGH | none | 34 / 9 (TP 0, FP 34) |
 | AW013 HIGH | none | 2 / 2 (TP 0, FP 2) |
-| AG-LIMIT HIGH | none | 9 / 1 (TP 0, FP 9) |
-| AG-PARSE HIGH | none | 1 / 1 (TP 0, FP 1) |
+| WG-LIMIT HIGH | none | 9 / 1 (TP 0, FP 9) |
+| WG-PARSE HIGH | none | 1 / 1 (TP 0, FP 1) |
 | AW011 MEDIUM | 1382 / 77 | 1044 / 46 |
 | AW006 MEDIUM | 34 / 9 | none |
 | AW009 MEDIUM | 24 / 12 | 24 / 12 |
-| AG-DUPKEY MEDIUM | 4 / 2 | 4 / 2 |
+| WG-DUPKEY MEDIUM | 4 / 2 | 4 / 2 |
 | AW012 MEDIUM | 4 / 4 | 4 / 4 |
 | AW001 INFO | 249 / 67 | 249 / 67 |
 | AS001 INFO | 103 / 71 | 103 / 71 |
 | AW002 INFO | 15 / 6 | 15 / 6 |
-| AG-LIMIT INFO | 9 / 1 | none |
-| AG-PARSE INFO | 1 / 1 | none |
+| WG-LIMIT INFO | 9 / 1 | none |
+| WG-PARSE INFO | 1 / 1 | none |
 
 No HIGH finding came from `AW004`, `AW007` or `AW015` in either run.
 
@@ -142,7 +142,7 @@ No HIGH finding came from `AW004`, `AW007` or `AW015` in either run.
   - 1 has a link text that ends in newlines.
   - 2 are submodules in a tool folder.
 - **AW005 (3 findings, 3 repositories), false positives under the rubric.** Each one is an `enabledMcpjsonServers` entry for a stdio server, so the server starts without approval.
-  - Two run a repository-local program. agentgate rates the same exposure INFO when it comes from a hook.
+  - Two run a repository-local program. wormgate rates the same exposure INFO when it comes from a hook.
   - One runs `npx <first-party package>@latest`. This one is borderline: unpinned, but not download-and-run of arbitrary code.
 - **AW003 (1 finding), false positive.** A Codex MCP entry runs an MCP server whose source is kept under `.claude/` and shared by both tools. It is not a cross-tool loop. The real-path check added no new `AW003` finding.
 - **AW008 (1 finding), true positive.** A committed project `.claude/settings.json` sets `permissions.defaultMode` to `bypassPermissions`. This turns off approval prompts for everyone who opens the repository with Claude Code.
@@ -156,7 +156,7 @@ No HIGH finding came from `AW004`, `AW007` or `AW015` in either run.
 - **AW006 (34 findings).** Readable `sh -c`, `bash -c` or `node -p` wrappers, with no download, decode or pipe to a shell. Some were MCP entries, labelled "auto-run".
 - **AW003 (2 findings).** One shared MCP server source, plus a phantom target with a trailing `'`.
 - **AW013 (2 findings).** Isolated U+200B or U+FEFF characters in prose.
-- **AG-PARSE (1) and AG-LIMIT (9).** A `package.json` test fixture and `package.json` files in a vendored registry.
+- **WG-PARSE (1) and WG-LIMIT (9).** A `package.json` test fixture and `package.json` files in a vendored registry.
 - **AW008 (1 finding).** The same true positive as in the current run.
 
 ## 3. Competing tools

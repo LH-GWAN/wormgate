@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_precommit_entry():
     t = (ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
-    assert "entry: agentgate diff --base HEAD --index" in t and "pass_filenames: false" in t
+    assert "entry: wormgate diff --base HEAD --index" in t and "pass_filenames: false" in t
     assert "always_run: true" in t and "language: python" in t
 
 
@@ -51,9 +51,9 @@ def test_eval_corpus(tmp_path):
 
 
 def test_eval_corpus_ignores_repo_baseline(tmp_path):
-    from agentgate.baseline import BASELINE_PATH, render_baseline
-    from agentgate.scan import run_scan
-    from agentgate.sources import WorktreeSource
+    from wormgate.baseline import BASELINE_PATH, render_baseline
+    from wormgate.scan import run_scan
+    from wormgate.sources import WorktreeSource
     corpus = tmp_path / "corpus"
     worm = shai_hulud(corpus / "worm")
     fs = run_scan(WorktreeSource(worm), use_baseline=False)
@@ -65,11 +65,11 @@ def test_eval_corpus_ignores_repo_baseline(tmp_path):
 
 
 def test_readme_rule_table_matches_metadata():
-    from agentgate.rules import all_rule_meta
+    from wormgate.rules import all_rule_meta
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     rows = {}
     for line in text.splitlines():
-        m = re.match(r"^\| (A[A-Z0-9-]+|G\d+) \| (\w+) \| (.+?) \| (.+?) \|$", line)
+        m = re.match(r"^\| (A[A-Z0-9-]+|WG-[A-Z]+|G\d+) \| (\w+) \| (.+?) \| (.+?) \|$", line)
         if m:
             rows[m.group(1)] = (m.group(2), m.group(3), m.group(4))
     meta = all_rule_meta()
@@ -77,5 +77,5 @@ def test_readme_rule_table_matches_metadata():
     for rid, m in meta.items():
         link = f"[link]({m.help_uri})" if m.help_uri else "—"
         assert rows[rid] == (m.severity.name.lower(), m.title, link), rid
-    assert "pypi.org/project/agentgate" not in text
+    assert "pypi.org/project/wormgate" not in text
     assert "\n\n## Safety principles" in text

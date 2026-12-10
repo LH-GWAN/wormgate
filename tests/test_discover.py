@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from agentgate.discover import classify, discover
-from agentgate.sources import WorktreeSource
+from wormgate.discover import classify, discover
+from wormgate.sources import WorktreeSource
 from tests.helpers import write_tree
 
 

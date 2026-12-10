@@ -1,4 +1,4 @@
-"""Core data model shared by all agentgate components."""
+"""Core data model shared by all wormgate components."""
 from __future__ import annotations
 
 import hashlib

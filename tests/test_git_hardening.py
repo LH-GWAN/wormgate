@@ -7,11 +7,11 @@ import subprocess
 
 import pytest
 
-import agentgate.git as agit
-from agentgate.allrefs import run_all_refs
-from agentgate.diff import run_diff
-from agentgate.git import GitError, list_refs, merge_base, resolve
-from agentgate.sources import GitRefSource
+import wormgate.git as agit
+from wormgate.allrefs import run_all_refs
+from wormgate.diff import run_diff
+from wormgate.git import GitError, list_refs, merge_base, resolve
+from wormgate.sources import GitRefSource
 from helpers import commit_all, init_repo, write_tree
 from test_diff import WORM
 

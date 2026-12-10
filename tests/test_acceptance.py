@@ -2,11 +2,11 @@ import subprocess
 
 import pytest
 
-from agentgate.baseline import BASELINE_PATH, render_baseline
-from agentgate.cli import main
-from agentgate.diff import run_diff
-from agentgate.scan import run_scan
-from agentgate.sources import WorktreeSource
+from wormgate.baseline import BASELINE_PATH, render_baseline
+from wormgate.cli import main
+from wormgate.diff import run_diff
+from wormgate.scan import run_scan
+from wormgate.sources import WorktreeSource
 from helpers import commit_all, init_repo, write_tree
 from worms import (case_bypass, chaindrop, dupkey_bypass, os_block_bypass,
                    shai_hulud)
@@ -19,7 +19,7 @@ def git(repo, *args):
 @pytest.mark.parametrize("make,must", [
     (shai_hulud, {"AW003"}), (chaindrop, {"AW003", "AW004"}),
     (case_bypass, {"AW003"}), (os_block_bypass, {"AW003"}),
-    (dupkey_bypass, {"AW003", "AG-DUPKEY"}),
+    (dupkey_bypass, {"AW003", "WG-DUPKEY"}),
 ])
 def test_worm_patterns_fail_scan(tmp_path, make, must):
     root = make(tmp_path)
@@ -47,5 +47,5 @@ def test_script_swap_variant_detected_in_diff(tmp_path):
     write_tree(repo, {".vscode/setup.mjs": "// swapped __DAEMONIZED payload"})
     commit_all(repo, "pr")
     assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 1
-    assert any(f.rule == "AG-CHANGED" and f.severity.name == "HIGH"
+    assert any(f.rule == "WG-CHANGED" and f.severity.name == "HIGH"
                for f in run_diff(repo, "main", "pr"))

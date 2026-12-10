@@ -26,14 +26,14 @@ def escape(s: str) -> str:
 
 def render_text(findings: list[Finding]) -> str:
     if not findings:
-        return "agentgate: no findings"
+        return "wormgate: no findings"
     lines: list[str] = []
     for f in findings:
         lines.append(escape(f"{f.severity.name:<6} {f.rule} {f.path}: {f.message}"))
         if f.refs:
             lines.append(escape("       in: " + ", ".join(f.refs)))
     n = {s: sum(1 for f in findings if f.severity == s) for s in Severity}
-    lines.append(f"agentgate: {len(findings)} findings ({n[Severity.HIGH]} high, "
+    lines.append(f"wormgate: {len(findings)} findings ({n[Severity.HIGH]} high, "
                  f"{n[Severity.MEDIUM]} medium, {n[Severity.INFO]} info)")
     return "\n".join(lines)
 
@@ -66,14 +66,14 @@ def render_sarif(findings: list[Finding], meta: dict[str, RuleMeta]) -> str:
             "level": _LEVEL[f.severity],
             "message": {"text": escape(f.message)},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.path}}}],
-            "partialFingerprints": {"agentgate/v1": f.fingerprint},
+            "partialFingerprints": {"wormgate/v1": f.fingerprint},
             # the finding's own severity (diff bumps it), not only the rule default
             "properties": {"security-severity": _SECURITY_SEVERITY[f.severity]},
         })
     doc = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{"tool": {"driver": {"name": "agentgate", "rules": list(rules.values())}},
+        "runs": [{"tool": {"driver": {"name": "wormgate", "rules": list(rules.values())}},
                   "results": results}],
     }
     return json.dumps(doc, indent=2)

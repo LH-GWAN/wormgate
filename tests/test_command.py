@@ -1,6 +1,6 @@
 import pytest
 
-from agentgate.command import flags, join_command, repo_refs, tokens
+from wormgate.command import flags, join_command, repo_refs, tokens
 
 P = {".vscode/setup.mjs": ".vscode/setup.mjs", ".claude/setup.mjs": ".claude/Setup.mjs"}
 
@@ -53,7 +53,7 @@ def test_repo_refs_shell_separators(cmd):
 
 # --- C3: path spellings -----------------------------------------------------------------
 
-from agentgate.command import tool_dir_refs  # noqa: E402
+from wormgate.command import tool_dir_refs  # noqa: E402
 
 
 @pytest.mark.parametrize("cmd,expected", [

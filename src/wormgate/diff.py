@@ -53,7 +53,7 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
                    if info.resolved is not None and info.severity == Severity.MEDIUM}
     reported: list[Finding] = []
     for f in head_f:
-        if f.rule in ("AG-PARSE", "AG-LIMIT"):
+        if f.rule in ("WG-PARSE", "WG-LIMIT"):
             reported.append(f)
         elif f.rule == "AW011" and f.severity == Severity.MEDIUM and f.path in plain_links:
             if f.fingerprint not in base_fps:
@@ -71,12 +71,12 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
             new = head_g.hashes.get(t, "")
             if old == new:
                 continue
-            fp = fingerprint("AG-CHANGED", t, new)
+            fp = fingerprint("WG-CHANGED", t, new)
             if fp in changed:
                 continue
             high = any(f.severity == Severity.HIGH and f.path.lower() == t.lower() for f in head_f)
             changed[fp] = Finding(
-                "AG-CHANGED", Severity.HIGH if high else Severity.MEDIUM, t,
+                "WG-CHANGED", Severity.HIGH if high else Severity.MEDIUM, t,
                 f"{n.event} target {t} changed", fp, n.id, {t: new} if new else {})
 
     base_tip = GitRefSource(repo, base)
@@ -84,7 +84,7 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
     applied = apply_baseline([*reported, *changed.values()], load_baseline(base_tip), head_g,
                              check_content=True)
     by_fp: dict[str, Finding] = {}
-    for f in applied:  # AG-CHANGED from the baseline and from node comparison share fingerprints
+    for f in applied:  # WG-CHANGED from the baseline and from node comparison share fingerprints
         old = by_fp.get(f.fingerprint)
         if old is None or f.severity > old.severity:
             by_fp[f.fingerprint] = f
@@ -92,7 +92,7 @@ def run_diff(repo: Path, base: str, head: str | None = None, use_index: bool = F
     # did *this change* touch the baseline? compare with the merge-base, not the moving base tip
     if _baseline_changed(head_src, GitRefSource(repo, mb)):
         out.append(Finding(
-            "AG-BASELINE", Severity.MEDIUM, BASELINE_PATH,
+            "WG-BASELINE", Severity.MEDIUM, BASELINE_PATH,
             "baseline file changed in this change; suppressions are read from the base ref",
-            fingerprint("AG-BASELINE", BASELINE_PATH, "changed")))
+            fingerprint("WG-BASELINE", BASELINE_PATH, "changed")))
     return sorted(out, key=_key)

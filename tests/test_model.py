@@ -1,6 +1,6 @@
 import pytest
 
-from agentgate.model import Severity, fingerprint, node_id
+from wormgate.model import Severity, fingerprint, node_id
 
 
 def test_severity_bump():

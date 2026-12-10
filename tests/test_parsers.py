@@ -1,6 +1,6 @@
 import pytest
 
-from agentgate.parsers import (
+from wormgate.parsers import (
     CONFIG_LIMIT,
     MAX_FILES,
     SCRIPT_LIMIT,

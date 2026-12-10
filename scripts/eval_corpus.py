@@ -1,4 +1,4 @@
-"""Run agentgate over a corpus of repositories and report the high-severity rate.
+"""Run wormgate over a corpus of repositories and report the high-severity rate.
 
 Usage: python scripts/eval_corpus.py CORPUS_DIR --out results.csv
 Each immediate subdirectory of CORPUS_DIR is scanned as a worktree. Nothing is executed.
@@ -10,11 +10,11 @@ import csv
 import sys
 from pathlib import Path
 
-from agentgate.git import GitError
-from agentgate.model import Severity
-from agentgate.parsers import ParseError
-from agentgate.scan import run_scan
-from agentgate.sources import WorktreeSource
+from wormgate.git import GitError
+from wormgate.model import Severity
+from wormgate.parsers import ParseError
+from wormgate.scan import run_scan
+from wormgate.sources import WorktreeSource
 
 
 def main(argv: list[str] | None = None) -> int:

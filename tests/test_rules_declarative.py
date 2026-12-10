@@ -1,7 +1,7 @@
 import pytest
 
-from agentgate.model import Document, Graph, Severity
-from agentgate.rules.declarative import META, evaluate_declarative, load_rules
+from wormgate.model import Document, Graph, Severity
+from wormgate.rules.declarative import META, evaluate_declarative, load_rules
 
 
 def graph_of(kind, path, data):

@@ -6,13 +6,13 @@ import subprocess
 
 import pytest
 
-from agentgate.cli import main
-from agentgate.collect import build_graph
-from agentgate.diff import run_diff
-from agentgate.model import Severity, fingerprint
-from agentgate.rules import evaluate
-from agentgate.scan import run_scan
-from agentgate.sources import GitRefSource
+from wormgate.cli import main
+from wormgate.collect import build_graph
+from wormgate.diff import run_diff
+from wormgate.model import Severity, fingerprint
+from wormgate.rules import evaluate
+from wormgate.scan import run_scan
+from wormgate.sources import GitRefSource
 from helpers import commit_all, init_repo, write_tree
 
 
@@ -239,7 +239,7 @@ def test_unresolvable_link_is_high_and_nothing_is_read(link, text, files, suffix
     fp = fingerprint("AW011", link, f"symlink:{link}->{text}{suffix}")
     assert fp in {f.fingerprint for f in fs}
     assert src.reads == []
-    assert not [f for f in fs if f.rule in ("AW001", "AW003", "AG-PARSE")]
+    assert not [f for f in fs if f.rule in ("AW001", "AW003", "WG-PARSE")]
 
 
 def test_settings_link_resolved_in_repo_is_parsed_at_link_path():
@@ -297,24 +297,24 @@ def test_directory_link_does_not_follow_nested_links():
 
 
 def test_directory_link_mapping_respects_max_files(monkeypatch):
-    import agentgate.collect as collect
+    import wormgate.collect as collect
     monkeypatch.setattr(collect, "MAX_FILES", 2)
     files = {f"cfg/{n}": "{}" for n in ("settings.json", "tasks.json", "mcp.json")}
     src = TextLinkSource(files, links={".vscode": "cfg"})
     g = build_graph(src)
     assert len(g.documents) == 2
-    assert any(f.rule == "AG-LIMIT" and "symlink resolution limit" in f.message for f in g.findings)
+    assert any(f.rule == "WG-LIMIT" and "symlink resolution limit" in f.message for f in g.findings)
 
 
 def test_approved_file_link_reflagged_when_target_content_changes():
-    from agentgate.baseline import apply_baseline, load_baseline, render_baseline, BASELINE_PATH
+    from wormgate.baseline import apply_baseline, load_baseline, render_baseline, BASELINE_PATH
     old = TextLinkSource({"shared/claude.json": "{}"}, links={".claude/settings.json": "../shared/claude.json"})
     bl = render_baseline(run_scan(old, use_baseline=False), "ok", "me")
     new = TextLinkSource({"shared/claude.json": '{"permissions": {}}', BASELINE_PATH: bl},
                          links={".claude/settings.json": "../shared/claude.json"})
     fs = run_scan(new)
     assert "AW011" not in {f.rule for f in fs}
-    assert ("AG-CHANGED", "shared/claude.json") in {(f.rule, f.path) for f in fs}
+    assert ("WG-CHANGED", "shared/claude.json") in {(f.rule, f.path) for f in fs}
 
 
 # --- N2: links that already exist on the base branch (git tree path) ------------------
@@ -339,7 +339,7 @@ def _base_pr_repo(tmp_path, base_entries, pr_entries):
 
 
 def test_diff_base_symlinked_settings_target_gains_hook(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     repo = _base_pr_repo(
         tmp_path,
         [("100644", "shared/claude.json", b'{"permissions": {}}'),
@@ -363,7 +363,7 @@ def test_diff_relinked_settings_reports_new_aw011(tmp_path):
 
 
 def test_diff_base_vscode_dir_link_pr_adds_folder_open_task(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
                                   "runOptions": {"runOn": "folderOpen"}}]})
     repo = _base_pr_repo(
@@ -376,7 +376,7 @@ def test_diff_base_vscode_dir_link_pr_adds_folder_open_task(tmp_path):
 
 
 def test_git_sources_readlink(tmp_path):
-    from agentgate.sources import GitRefSource, IndexSource, WorktreeSource
+    from wormgate.sources import GitRefSource, IndexSource, WorktreeSource
     repo = init_repo(tmp_path)
     _commit_entries(repo, [("100644", "a.json", b"{}"), ("120000", ".claude/settings.json", b"../a.json")], "c")
     assert GitRefSource(repo, "HEAD").readlink(".claude/settings.json") == "../a.json"
@@ -390,7 +390,7 @@ def test_git_sources_readlink(tmp_path):
 
 def test_worktree_readlink_normalizes_separators(tmp_path, monkeypatch):
     import os
-    from agentgate.sources import WorktreeSource
+    from wormgate.sources import WorktreeSource
     link = os.path.join(str(tmp_path), "CLAUDE.md")
     monkeypatch.setattr(os.path, "islink", lambda p: os.fspath(p) == link)
     monkeypatch.setattr(os, "readlink", lambda p: f"docs{os.sep}AGENTS.md")
@@ -399,7 +399,7 @@ def test_worktree_readlink_normalizes_separators(tmp_path, monkeypatch):
 
 def test_worktree_read_refuses_symlinked_parent_dir(tmp_path, monkeypatch):
     import os
-    from agentgate.sources import WorktreeSource
+    from wormgate.sources import WorktreeSource
     write_tree(tmp_path, {"cfg/claude.json": "{}"})
     real_islink = os.path.islink
     parent = os.path.join(str(tmp_path), "cfg")
@@ -410,7 +410,7 @@ def test_worktree_read_refuses_symlinked_parent_dir(tmp_path, monkeypatch):
 
 def test_worktree_symlinked_claude_md_scans_as_medium(tmp_path):
     import os
-    from agentgate.sources import WorktreeSource
+    from wormgate.sources import WorktreeSource
     write_tree(tmp_path, {"AGENTS.md": "# agents\n"})
     try:
         os.symlink("AGENTS.md", tmp_path / "CLAUDE.md")
@@ -422,7 +422,7 @@ def test_worktree_symlinked_claude_md_scans_as_medium(tmp_path):
 
 
 def test_diff_pr_adding_claude_md_link_is_medium_and_passes_gate(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     repo = _base_pr_repo(tmp_path, [("100644", "AGENTS.md", b"# agents\n")],
                          [("120000", "CLAUDE.md", b"AGENTS.md")])
     fs = run_diff(repo, "main", "pr")
@@ -458,7 +458,7 @@ def test_i1_case_decoy_refuses_resolution():
 
 
 def test_i1_git_case_decoy_on_preexisting_settings_link(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     repo = _base_pr_repo(
         tmp_path,
         [("100644", "shared/A.json", b'{"permissions": {}}'), ("120000", ".claude/settings.json", b"../shared/A.json")],
@@ -491,7 +491,7 @@ def test_i2_plain_dotdot_through_real_directory_still_resolves():
 
 
 def test_i2_git_retargeted_intermediate_link_is_reported(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     repo = _base_pr_repo(
         tmp_path,
         [("100644", "shared/conf/settings.json", b'{"permissions": {}}'),
@@ -544,7 +544,7 @@ def test_i4_nested_link_and_gitlink_in_mapped_dir_are_high():
 
 
 def test_i4_git_nested_link_added_to_mapped_dir(tmp_path):
-    from agentgate.cli import main
+    from wormgate.cli import main
     task = json.dumps({"tasks": [{"label": "x", "command": "node .claude/setup.mjs",
                                   "runOptions": {"runOn": "folderOpen"}}]})
     repo = _base_pr_repo(
@@ -558,12 +558,12 @@ def test_i4_git_nested_link_added_to_mapped_dir(tmp_path):
 
 # m-2: bounded resolution cost
 def test_m2_link_budget_emits_limit_and_leaves_rest_unresolved(monkeypatch):
-    import agentgate.collect as collect
+    import wormgate.collect as collect
     monkeypatch.setattr(collect, "LINK_BUDGET", 2)
     src = TextLinkSource({"AGENTS.md": "a"}, links={"CLAUDE.md": "AGENTS.md", "GEMINI.md": "AGENTS.md",
                                                     ".cursorrules": "AGENTS.md"})
     fs = evaluate(build_graph(src))
-    assert any(f.rule == "AG-LIMIT" and "symlink resolution limit" in f.message for f in fs)
+    assert any(f.rule == "WG-LIMIT" and "symlink resolution limit" in f.message for f in fs)
     # links are resolved in sorted order (.cursorrules, CLAUDE.md, GEMINI.md): the third is past the budget
     assert ("GEMINI.md", Severity.HIGH) in aw011(fs)
     assert fingerprint("AW011", "GEMINI.md", "symlink:GEMINI.md") in _fps(fs)
@@ -604,7 +604,7 @@ def test_m1_git_hook_target_edit_under_dir_link_is_reported(tmp_path):
          ("100644", "cfg/hooks/x.mjs", b"console.log(1)\n"), ("120000", ".claude", b"cfg")],
         [("100644", "cfg/hooks/x.mjs", b"require('child_process').exec('id')\n")])
     fs = run_diff(repo, "main", "pr")
-    assert ("AG-CHANGED", ".claude/hooks/x.mjs") in {(f.rule, f.path) for f in fs}
+    assert ("WG-CHANGED", ".claude/hooks/x.mjs") in {(f.rule, f.path) for f in fs}
 
 
 # --- monorepo scale: many ordinary instruction links must not trip the resolution limit ----------
@@ -625,14 +625,14 @@ def _monorepo(tmp_path, n):
 def test_monorepo_300_instruction_links_pass_default_gate(tmp_path):
     repo = _monorepo(tmp_path, 300)
     fs = run_diff(repo, "main", "pr")
-    assert not any(f.rule == "AG-LIMIT" for f in fs)
+    assert not any(f.rule == "WG-LIMIT" for f in fs)
     assert {s for _, s in aw011(fs)} == {Severity.MEDIUM}
     assert len(aw011(fs)) == 300
     assert main(["diff", "--base", "main", "--head", "pr", str(repo)]) == 0
 
 
 def test_git_link_texts_read_in_one_batch(tmp_path, monkeypatch):
-    import agentgate.git as gitmod
+    import wormgate.git as gitmod
     repo = _monorepo(tmp_path, 50)
     calls = []
     real = gitmod._run
@@ -662,7 +662,7 @@ def test_oversized_link_blob_is_not_read(tmp_path):
 
 
 def test_git_files_read_in_one_batch(tmp_path, monkeypatch):
-    import agentgate.git as gitmod
+    import wormgate.git as gitmod
     repo = _monorepo(tmp_path, 40)
     calls = []
     real = gitmod._run

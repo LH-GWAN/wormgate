@@ -8,7 +8,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from agentgate.model import Finding, Graph, Severity, fingerprint
+from wormgate.model import Finding, Graph, Severity, fingerprint
 
 _MISSING = object()
 _MATCHES = {"true", "equals", "exists", "key_regex", "item_regex"}
@@ -38,7 +38,7 @@ class DeclRule:
 
 
 def load_rules() -> list[DeclRule]:
-    text = resources.files("agentgate.rules").joinpath("data.toml").read_text(encoding="utf-8")
+    text = resources.files("wormgate.rules").joinpath("data.toml").read_text(encoding="utf-8")
     rules = []
     for r in tomllib.loads(text).get("rule", []):
         if r["match"] not in _MATCHES:

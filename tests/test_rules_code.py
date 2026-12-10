@@ -3,11 +3,11 @@ import json
 
 import pytest
 
-from agentgate.collect import build_graph
-from agentgate.model import Severity
-from agentgate.rules import all_rule_meta, evaluate
-from agentgate.rules.code import META, Iocs, evaluate_code, load_iocs
-from agentgate.sources import WorktreeSource
+from wormgate.collect import build_graph
+from wormgate.model import Severity
+from wormgate.rules import all_rule_meta, evaluate
+from wormgate.rules.code import META, Iocs, evaluate_code, load_iocs
+from wormgate.sources import WorktreeSource
 from helpers import write_tree
 
 
@@ -157,9 +157,9 @@ def test_meta_complete(tmp_path):
     meta = all_rule_meta()
     assert "AW014" not in META
     for rid in ["AW001", "AW002", "AW003", "AW004", "AW005", "AW006", "AW010", "AW011", "AW013", "AW014",
-                "AW015", "AS001", "AS002", "AG-PARSE", "AG-LIMIT", "AG-DUPKEY", "AG-CHANGED", "AG-BASELINE"]:
-        if rid.startswith("AG-"):
-            assert meta[rid].help_uri == ""  # agentgate's own rules: no external page (m10)
+                "AW015", "AS001", "AS002", "WG-PARSE", "WG-LIMIT", "WG-DUPKEY", "WG-CHANGED", "WG-BASELINE"]:
+        if rid.startswith("WG-"):
+            assert meta[rid].help_uri == ""  # wormgate's own rules: no external page (m10)
         else:
             assert meta[rid].help_uri.startswith("https://")
 
@@ -349,8 +349,8 @@ def _aw005_fp(tmp_path, s, servers):
 
 
 def test_aw005_fingerprint_tracks_trusted_server_entry(tmp_path):
-    from agentgate.model import fingerprint
-    from agentgate.rules.declarative import _value_digest
+    from wormgate.model import fingerprint
+    from wormgate.rules.declarative import _value_digest
     en = {"enabledMcpjsonServers": ["evil"]}
     a = _aw005_fp(tmp_path / "a", en, {"evil": STDIO})
     assert a == fingerprint("AW005", ".claude/settings.json", f"enabledMcpjsonServers:evil:{_value_digest(STDIO)}")
@@ -458,7 +458,7 @@ def test_aw013_single_tag_or_bidi_char_is_high(tmp_path, ch):
 
 
 def test_aw013_fingerprint_keeps_content_hash(tmp_path):
-    from agentgate.model import fingerprint
+    from wormgate.model import fingerprint
     g, fs = run(tmp_path, {"AGENTS.md": "ok\u202ehi"})
     [f] = by_rule(fs, "AW013")
     assert f.fingerprint == fingerprint("AW013", "AGENTS.md", f"U+202E:{g.hashes['AGENTS.md']}")

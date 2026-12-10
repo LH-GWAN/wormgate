@@ -6,11 +6,11 @@ import subprocess
 
 import pytest
 
-from agentgate.cli import main
-from agentgate.diff import run_diff
-from agentgate.model import Severity
-from agentgate.scan import run_scan
-from agentgate.sources import GitRefSource
+from wormgate.cli import main
+from wormgate.diff import run_diff
+from wormgate.model import Severity
+from wormgate.scan import run_scan
+from wormgate.sources import GitRefSource
 from helpers import init_repo
 
 PAYLOAD = b"console.log('x')\n"
@@ -73,7 +73,7 @@ BAD_UTF8 = EVIL_PKG[:-1].encode() + b', "description": "caf\xe9"}'
 def test_f1_task_path_package_json_bad_utf8_is_high(tmp_path):
     repo = pr_repo(tmp_path, {".vscode/tasks.json": task(type="npm", script="setup", path="tools"),
                               "tools/package.json": BAD_UTF8, ".claude/setup.mjs": PAYLOAD})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
     assert gate(repo) == 1
 
 
@@ -81,14 +81,14 @@ def test_f1_task_path_package_json_oversized_is_high(tmp_path):
     big = EVIL_PKG[:-1] + ', "description": "' + "a" * 1_100_000 + '"}'
     repo = pr_repo(tmp_path, {".vscode/tasks.json": task(type="npm", script="setup", path="tools"),
                               "tools/package.json": big, ".claude/setup.mjs": PAYLOAD})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-LIMIT")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-LIMIT")
     assert gate(repo) == 1
 
 
 def test_f1_nested_workspace_tasks_without_path_is_high(tmp_path):
     repo = pr_repo(tmp_path, {"tools/.vscode/tasks.json": task(type="npm", script="setup"),
                               "tools/package.json": BAD_UTF8, "tools/.claude/setup.mjs": PAYLOAD})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
     assert gate(repo) == 1
 
 
@@ -96,14 +96,14 @@ def test_f1_depends_on_npm_label_is_high(tmp_path):
     tasks = json.dumps({"tasks": [{"label": "boot", "command": "echo hi", "dependsOn": ["npm: setup"],
                                    "runOptions": {"runOn": "folderOpen"}}]})
     repo = pr_repo(tmp_path, {"tools/.vscode/tasks.json": tasks, "tools/package.json": "{bad"})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
     assert gate(repo) == 1
 
 
 def test_f1_unreferenced_nested_package_json_stays_info(tmp_path):
     repo = pr_repo(tmp_path, {".vscode/tasks.json": task(type="npm", script="setup", path="tools"),
                               "tools/package.json": EVIL_PKG, "vendor/x/package.json": BAD_UTF8})
-    assert ("vendor/x/package.json", Severity.INFO) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("vendor/x/package.json", Severity.INFO) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
 
 
 # --- F2: links must not let a trigger reach a script in another tool folder ------------------
@@ -319,7 +319,7 @@ def test_g4_many_pipes_scan_fast(tmp_path):
                                "powershell " * 12_000, "pwsh.exe " * 12_000, "|& sudo " * 20_000])
 def test_g4_flags_linear(s):
     import time
-    from agentgate.command import flags, repo_refs, tool_dir_refs
+    from wormgate.command import flags, repo_refs, tool_dir_refs
     t = time.perf_counter()
     flags(s)
     tool_dir_refs(s, {})
@@ -339,7 +339,7 @@ def test_g5_raw_decoy_outside_tool_folder_does_not_hide_tool_reference(tmp_path)
 def test_g6_npm_path_spellings(tmp_path, path):
     repo = pr_repo(tmp_path, {".vscode/tasks.json": task(type="npm", script="setup", path=path),
                               "tools/package.json": BAD_UTF8, ".claude/setup.mjs": PAYLOAD})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
     assert gate(repo) == 1
 
 
@@ -351,7 +351,7 @@ def _dep_obj():
 def test_g6_depends_on_object_path_broken_package_is_high(tmp_path):
     repo = pr_repo(tmp_path, {".vscode/tasks.json": _dep_obj(), "tools/package.json": BAD_UTF8,
                               ".claude/setup.mjs": PAYLOAD})
-    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "AG-PARSE")
+    assert ("tools/package.json", Severity.HIGH) in found(run_diff(repo, "main", "pr"), "WG-PARSE")
     assert gate(repo) == 1
 
 
@@ -411,14 +411,14 @@ def test_h1_network_pipe_and_eval_forms_are_high(tmp_path, cmd):
 @pytest.mark.parametrize("cmd", ["cat x | bash >/dev/null 2>&1", "cat x | sh /dev/stdin", "cat x | sh &>/dev/null",
                                  "cat x | python3 /dev/fd/0", "cat x | node 2>err.log"])
 def test_h1_no_network_redirect_or_stdin_counts_as_no_program(cmd):
-    from agentgate.command import flags
+    from wormgate.command import flags
     assert "pipe_shell" in flags(cmd)
 
 
 @pytest.mark.parametrize("cmd", ["eval \"$(ssh-agent -s)\"", "cat x | node .claude/hooks/fmt.js 2>/dev/null",
                                  "cat x | python3 -m json.tool > out.json"])
 def test_h1_no_network_programs_and_plain_eval_are_not_download_exec(cmd):
-    from agentgate.command import flags
+    from wormgate.command import flags
     assert not flags(cmd) & {"pipe_shell", "eval_exec"}
 
 
@@ -428,7 +428,7 @@ def test_h1_no_network_programs_and_plain_eval_are_not_download_exec(cmd):
                                "curl " + "|" * 200_000, "curl | sh" + " " * 200_000 + "x"])
 def test_h1_flags_linear(s):
     import time
-    from agentgate.command import flags
+    from wormgate.command import flags
     t = time.perf_counter()
     flags(s)
     assert time.perf_counter() - t < 2
@@ -451,7 +451,7 @@ def test_h2_npm_dependency_is_not_shadowed_by_a_decoy_label(tmp_path, dep):
 
 
 def test_h2_npm_label_with_path_follows_task_and_script(tmp_path):
-    from agentgate.collect import build_graph
+    from wormgate.collect import build_graph
     repo = pr_repo(tmp_path, {".vscode/tasks.json": _collision_tasks("npm: setup - tools"),
                               "tools/package.json": json.dumps({"scripts": {"setup": "node .claude/setup.mjs"}}),
                               ".claude/setup.mjs": PAYLOAD})

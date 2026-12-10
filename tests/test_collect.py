@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from agentgate import collect
-from agentgate.collect import build_graph
-from agentgate.model import Severity
-from agentgate.parsers import CONFIG_LIMIT
-from agentgate.sources import WorktreeSource
+from wormgate import collect
+from wormgate.collect import build_graph
+from wormgate.model import Severity
+from wormgate.parsers import CONFIG_LIMIT
+from wormgate.sources import WorktreeSource
 from helpers import write_tree
 
 HOOK = {"hooks": {"SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "command": "node .vscode/setup.mjs"}]}]}}
@@ -83,21 +83,21 @@ def test_helper_nodes(tmp_path):
 def test_parse_error_is_finding_not_crash(tmp_path):
     g = graph(tmp_path, {".claude/settings.json": "{bad"})
     [f] = g.findings
-    assert (f.rule, f.severity) == ("AG-PARSE", Severity.HIGH)
+    assert (f.rule, f.severity) == ("WG-PARSE", Severity.HIGH)
     assert g.nodes == []
 
 
 def test_oversized_config_is_limit_finding(tmp_path):
     g = graph(tmp_path, {".vscode/settings.json": "{" + " " * CONFIG_LIMIT + "}"})
     [f] = g.findings
-    assert f.rule == "AG-LIMIT" and f.severity == Severity.HIGH
+    assert f.rule == "WG-LIMIT" and f.severity == Severity.HIGH
     assert ".vscode/settings.json" not in g.hashes
 
 
 def test_duplicate_key_finding(tmp_path):
     g = graph(tmp_path, {".claude/settings.json": '{"permissions": {"defaultMode": "a", "defaultMode": "b"}}'})
     [f] = g.findings
-    assert f.rule == "AG-DUPKEY" and f.severity == Severity.MEDIUM
+    assert f.rule == "WG-DUPKEY" and f.severity == Severity.MEDIUM
     assert "permissions.defaultMode" in f.message
 
 
@@ -105,7 +105,7 @@ def test_too_many_files(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "MAX_FILES", 2)
     g = graph(tmp_path, {"a/CLAUDE.md": "1", "b/CLAUDE.md": "2", "c/CLAUDE.md": "3"})
     [f] = g.findings
-    assert f.rule == "AG-LIMIT" and f.path == "."
+    assert f.rule == "WG-LIMIT" and f.path == "."
     assert len(g.documents) == 2
 
 
@@ -131,7 +131,7 @@ def test_unreadable_discovered_file_is_finding(tmp_path):
     write_tree(tmp_path, {"CLAUDE.md": "x"})
     g = build_graph(_FailingSource(tmp_path, "CLAUDE.md"))
     [f] = g.findings
-    assert (f.rule, f.severity) == ("AG-PARSE", Severity.HIGH)
+    assert (f.rule, f.severity) == ("WG-PARSE", Severity.HIGH)
     assert "denied" in f.message
     assert g.documents == [] and "CLAUDE.md" not in g.hashes
 
@@ -140,7 +140,7 @@ def test_unreadable_target_is_finding(tmp_path):
     write_tree(tmp_path, {".claude/settings.json": json.dumps(HOOK).replace(".vscode/setup.mjs", "scripts/x.js"), "scripts/x.js": "//x"})
     g = build_graph(_FailingSource(tmp_path, "scripts/x.js"))
     [f] = g.findings
-    assert (f.rule, f.severity, f.path) == ("AG-PARSE", Severity.HIGH, "scripts/x.js")
+    assert (f.rule, f.severity, f.path) == ("WG-PARSE", Severity.HIGH, "scripts/x.js")
     assert "scripts/x.js" not in g.hashes
 
 
@@ -239,39 +239,39 @@ def test_folderopen_npm_task_path_subfolder(tmp_path):
 
 
 def _ag(g):
-    return {(f.rule, f.path, f.severity) for f in g.findings if f.rule.startswith("AG-")}
+    return {(f.rule, f.path, f.severity) for f in g.findings if f.rule.startswith("WG-")}
 
 
 def test_nested_package_json_parse_error_is_info(tmp_path):
     g = graph(tmp_path, {"vendor/x/package.json": "{not json", "test/fixtures/bad/package.json": b"\xff\xfe"})
-    assert _ag(g) == {("AG-PARSE", "vendor/x/package.json", Severity.INFO),
-                      ("AG-PARSE", "test/fixtures/bad/package.json", Severity.INFO)}
+    assert _ag(g) == {("WG-PARSE", "vendor/x/package.json", Severity.INFO),
+                      ("WG-PARSE", "test/fixtures/bad/package.json", Severity.INFO)}
 
 
 def test_nested_package_json_over_limit_is_info(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "CONFIG_LIMIT", 10)
     g = graph(tmp_path, {"pkg/package.json": json.dumps({"scripts": {"a": "b" * 20}})})
-    assert _ag(g) == {("AG-LIMIT", "pkg/package.json", Severity.INFO)}
+    assert _ag(g) == {("WG-LIMIT", "pkg/package.json", Severity.INFO)}
 
 
 def test_root_package_json_and_other_configs_stay_high(tmp_path):
     g = graph(tmp_path, {"package.json": "{bad", "pkg/.vscode/tasks.json": "{bad", "pkg/.mcp.json": "{bad"})
-    assert _ag(g) == {("AG-PARSE", "package.json", Severity.HIGH),
-                      ("AG-PARSE", "pkg/.vscode/tasks.json", Severity.HIGH),
-                      ("AG-PARSE", "pkg/.mcp.json", Severity.HIGH)}
+    assert _ag(g) == {("WG-PARSE", "package.json", Severity.HIGH),
+                      ("WG-PARSE", "pkg/.vscode/tasks.json", Severity.HIGH),
+                      ("WG-PARSE", "pkg/.mcp.json", Severity.HIGH)}
 
 
 def test_nested_package_json_parse_error_never_suppressible_and_gate_passes(tmp_path):
-    from agentgate.baseline import BASELINE_PATH
-    from agentgate.cli import main
-    from agentgate.scan import run_scan
+    from wormgate.baseline import BASELINE_PATH
+    from wormgate.cli import main
+    from wormgate.scan import run_scan
     root = write_tree(tmp_path, {"vendor/x/package.json": "{bad"})
     [f] = run_scan(WorktreeSource(root), use_baseline=False)
-    assert (f.rule, f.severity) == ("AG-PARSE", Severity.INFO)
-    forged = (f'[[suppress]]\nfingerprint = "{f.fingerprint}"\nrule = "AG-PARSE"\npath = "vendor/x/package.json"\n'
+    assert (f.rule, f.severity) == ("WG-PARSE", Severity.INFO)
+    forged = (f'[[suppress]]\nfingerprint = "{f.fingerprint}"\nrule = "WG-PARSE"\npath = "vendor/x/package.json"\n'
               'target_hashes = {}\nreason = "x"\napprover = "y"\n')
     write_tree(root, {BASELINE_PATH: forged})
-    assert [x.rule for x in run_scan(WorktreeSource(root))] == ["AG-PARSE"]
+    assert [x.rule for x in run_scan(WorktreeSource(root))] == ["WG-PARSE"]
     assert main(["scan", str(root)]) == 0
 
 

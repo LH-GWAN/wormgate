@@ -1,4 +1,4 @@
-# 에이전트 설정 린터 설계 (가칭 `agentgate`)
+# 에이전트 설정 린터 설계 (`wormgate`, 초기 가칭 `agentgate`)
 
 작성일: 2026-12-09 · 상태: 사용자 승인 대기
 근거 자료: `reports/에이전트 설정 린터 검증.md`, `reports/onopen 코드 분석.md`, Fable 설계 토론(조건부 승인, 필수 수정 3개 반영)
@@ -19,7 +19,7 @@
 **목표**
 - 실제 웜 패턴을 재현한 픽스처를 100% 탐지하고, 같은 입력에서 경쟁 도구와 비교한 표를 README 첫 화면에 둔다.
 - 공개 저장소 코퍼스에서 측정한 오탐률을 공개한다.
-- PyPI 배포(`uvx agentgate`), pre-commit 훅, GitHub Action, SARIF 출력을 갖춘다. 남이 실제로 설치해 쓸 수 있는 상태가 기준이다.
+- PyPI 배포(`uvx wormgate`), pre-commit 훅, GitHub Action, SARIF 출력을 갖춘다. 남이 실제로 설치해 쓸 수 있는 상태가 기준이다.
 - 테스트가 갖춰진 읽기 쉬운 코드여야 한다. 면접관이 읽는 코드다.
 
 **비목표 (MVP 이후)**
@@ -97,17 +97,17 @@
 - 기본 `--fail-on`은 high다.
 - 그래서 공개할 **오탐률은 "정상 저장소에서 high가 나온 비율"로 정의한다.** info 목록은 오탐으로 세지 않는다.
 
-- **`agentgate scan [PATH]`:** 작업 트리의 현재 실행 표면을 모두 보고한다. 표면 목록은 info이고, 위 원칙에 따라 등급을 매긴다.
-- **`agentgate scan --all-refs`:** 모든 로컬·원격 추적 브랜치와 태그를 같은 규칙으로 검사한다. ref별 finding을 합쳐 "이 실행 표면이 어느 브랜치에 있는가"로 보여 준다.
+- **`wormgate scan [PATH]`:** 작업 트리의 현재 실행 표면을 모두 보고한다. 표면 목록은 info이고, 위 원칙에 따라 등급을 매긴다.
+- **`wormgate scan --all-refs`:** 모든 로컬·원격 추적 브랜치와 태그를 같은 규칙으로 검사한다. ref별 finding을 합쳐 "이 실행 표면이 어느 브랜치에 있는가"로 보여 준다.
   - 커밋 메타데이터 신호는 **info 등급 부가 정보**로만 붙인다. 위장 작성자 `claude@users.noreply.github.com`과 웜 커밋 메시지가 여기에 해당한다. 작성자 "claude"는 정상 커밋에도 흔하기 때문이다.
   - 공개 IOC 해시와 일치하는 파일도 info 등급 부가 정보로 붙인다. 별도 `sweep` 명령은 두지 않는다.
   - **억제 파일:** 기본 브랜치(원격 HEAD, `--baseline-ref`로 변경 가능)의 것 하나만 쓴다. 각 ref 안의 억제 파일은 무시한다. 감염된 브랜치가 자기 억제 파일로 스스로를 숨기지 못하게 하기 위해서다. *(구현자 검토 후 결정)*
   - **종료 코드:** `--fail-on` 이상 finding이 있는 ref가 하나라도 있으면 1이다.
-- **`agentgate diff --base <ref> [--head <ref>]`:** 기준 대비 변화만 보고한다. `--head`의 기본값은 작업 트리다.
+- **`wormgate diff --base <ref> [--head <ref>]`:** 기준 대비 변화만 보고한다. `--head`의 기본값은 작업 트리다.
   - **비교 기준:** `--base`와 head의 merge-base다. base 브랜치가 PR 이후 바뀐 내용을 PR의 변경으로 잘못 보고하지 않기 위해서다. 억제 파일은 `--base`가 가리키는 커밋(기준 브랜치의 현재 끝)에서 읽는다. 유지관리자가 최근에 승인한 내용을 반영하기 위해서다. *(구현자 검토 후 결정)*
   - **추가된 트리거, 명령, 권한 노드:** 보고한다. 심각도는 위 원칙을 따르되 diff에서는 한 단계 올린다(info → medium, medium → high). 단, 억제 파일에 있는 노드는 제외한다.
   - **기존 트리거가 실행하는 대상 파일의 내용 해시 변경:** medium으로 보고한다. 변경된 내용이 high 규칙에 걸리면 high다. 훅은 그대로 두고 스크립트만 바꾸는 변종을 잡기 위해서다.
-  - **그래프 밖의 finding:** 대상은 AW004, AW011, AW013, 중복 키 같은 것이다. 규칙 ID, 경로, 정규화한 위치로 만든 지문을 base와 비교해서 head에만 있는 것을 보고한다. `AG-PARSE`/`AG-LIMIT`는 항상 보고한다. *(구현자 검토 후 결정)*
+  - **그래프 밖의 finding:** 대상은 AW004, AW011, AW013, 중복 키 같은 것이다. 규칙 ID, 경로, 정규화한 위치로 만든 지문을 base와 비교해서 head에만 있는 것을 보고한다. `WG-PARSE`/`WG-LIMIT`는 항상 보고한다. *(구현자 검토 후 결정)*
   - **삭제된 노드:** 보고하지 않는다.
   - **기준 ref나 merge-base를 읽을 수 없을 때:** 통과시키지 않고 오류로 끝낸다(종료 코드 2). 얕은 클론이 대표적인 원인이다.
   - **정상 변경의 승인 흐름:** PR 안에서 스스로 승인하는 수단은 두지 않는다.
@@ -117,7 +117,7 @@
 
 ### 5.5 억제(baseline / 허용 목록)
 
-- **파일:** `.agentgate/baseline.toml`. 노드 ID 해시와 승인 당시의 대상 파일 내용 해시, 사유, 승인자를 적는다. 그래프 밖 finding은 지문을 적는다. `agentgate baseline update`로 생성한다.
+- **파일:** `.wormgate/baseline.toml`. 노드 ID 해시와 승인 당시의 대상 파일 내용 해시, 사유, 승인자를 적는다. 그래프 밖 finding은 지문을 적는다. `wormgate baseline update`로 생성한다.
 - **diff 모드의 신뢰 모델:**
   - 억제 파일과 도구 설정은 **기준 ref에서 읽는다.** PR이 자기 finding을 스스로 허용하지 못하게 하기 위해서다.
   - PR이 억제 파일을 바꾸면 그 변경 자체를 finding으로 보고한다.
@@ -156,7 +156,7 @@
 ### 5.7 파싱과 fail-closed 원칙
 
 - **JSONC:** 주석과 후행 쉼표를 제거한 뒤 `json`으로 파싱한다. 중복 키는 `object_pairs_hook`으로 감지해 경고 finding을 낸다(도구마다 어느 값을 쓸지 달라 우회에 쓰일 수 있음).
-- **다음 상황은 모두 finding(`AG-PARSE`, `AG-LIMIT` 등)으로 보고하고 종료 코드에 반영한다.**
+- **다음 상황은 모두 finding(`WG-PARSE`, `WG-LIMIT` 등)으로 보고하고 종료 코드에 반영한다.**
   - 파싱 실패
   - 크기 상한 초과
   - 파일 수 상한 초과
@@ -172,7 +172,7 @@
 
 ### 5.9 배포
 
-- **PyPI:** `uvx agentgate`, `pipx`로 실행한다. 릴리스는 Trusted Publishing으로 하고 출처 증명을 붙인다.
+- **PyPI:** `uvx wormgate`, `pipx`로 실행한다. 릴리스는 Trusted Publishing으로 하고 출처 증명을 붙인다.
 - **pre-commit:** `.pre-commit-hooks.yaml`을 제공한다. 기본 동작은 `HEAD`(base)와 인덱스(head)를 비교하는 `diff`다.
 - **GitHub Action:** composite 방식이다.
   - PR 이벤트에서는 `diff --base ${{ github.event.pull_request.base.sha }} --head ${{ github.event.pull_request.head.sha }}`로 실행한다. 비교는 내부에서 merge-base로 한다.
@@ -193,7 +193,7 @@
 - 크기·파일 수 상한 값, 심각도 기본값, 텍스트 출력 레이아웃
 - 테스트 프레임워크(개발 의존성은 자유)
 - 코퍼스 수집 방법(공개 저장소 검색 방법과 표본 크기)
-- 이름 `agentgate`는 가칭이다. PyPI와 GitHub의 이름 충돌을 확인한 뒤 확정한다.
+- 이름은 `wormgate`로 확정했다. 초기 가칭 `agentgate`는 PyPI에서 이미 다른 패키지가 쓰고 있었다.
 
 ## 7. 미확인 사항 (착수 전 확인)
 

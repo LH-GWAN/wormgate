@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-import agentgate.git as agit
-from agentgate.git import GitError, default_ref, git, is_repo, list_refs, merge_base, resolve
-from agentgate.sources import GitRefSource, IndexSource, WorktreeSource
+import wormgate.git as agit
+from wormgate.git import GitError, default_ref, git, is_repo, list_refs, merge_base, resolve
+from wormgate.sources import GitRefSource, IndexSource, WorktreeSource
 from tests.helpers import commit_all, init_repo, write_tree
 
 
@@ -193,7 +193,7 @@ def test_worktree_non_git_never_enters_node_modules(monkeypatch, tmp_path):
             visited.append(dp)
             yield dp, dn, fn
 
-    monkeypatch.setattr("agentgate.sources.os.walk", spy)
+    monkeypatch.setattr("wormgate.sources.os.walk", spy)
     assert WorktreeSource(tmp_path).paths() == ["ok.txt"]
     assert not any("node_modules" in v.lower() for v in visited)
 
@@ -203,7 +203,7 @@ def test_worktree_git_drops_node_modules_before_lexists(monkeypatch, tmp_path):
     write_tree(tmp_path, {"node_modules/a/x.js": "1", "ok.txt": "1"})
     checked = []
     real = os.path.lexists
-    monkeypatch.setattr("agentgate.sources.os.path.lexists", lambda p: (checked.append(p), real(p))[1])
+    monkeypatch.setattr("wormgate.sources.os.path.lexists", lambda p: (checked.append(p), real(p))[1])
     assert WorktreeSource(tmp_path).paths() == ["ok.txt"]
     assert not any("node_modules" in c for c in checked)
 

@@ -1,7 +1,7 @@
-- id: agentgate
-  name: agentgate
+- id: wormgate
+  name: wormgate
   description: Block newly added agent/editor execution surfaces in staged changes
-  entry: agentgate diff --base HEAD --index
+  entry: wormgate diff --base HEAD --index
   language: python
   pass_filenames: false
   always_run: true

@@ -3,13 +3,13 @@ import subprocess
 
 import pytest
 
-import agentgate.allrefs as allrefs
-from agentgate.allrefs import run_all_refs
-from agentgate.baseline import BASELINE_PATH, render_baseline
-from agentgate.git import GitError
-from agentgate.rules import all_rule_meta, evaluate
-from agentgate.collect import build_graph
-from agentgate.sources import GitRefSource
+import wormgate.allrefs as allrefs
+from wormgate.allrefs import run_all_refs
+from wormgate.baseline import BASELINE_PATH, render_baseline
+from wormgate.git import GitError
+from wormgate.rules import all_rule_meta, evaluate
+from wormgate.collect import build_graph
+from wormgate.sources import GitRefSource
 from helpers import commit_all, init_repo, write_tree
 from test_diff import WORM, git
 

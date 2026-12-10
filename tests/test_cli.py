@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from agentgate.baseline import BASELINE_PATH
-from agentgate.cli import main
+from wormgate.baseline import BASELINE_PATH
+from wormgate.cli import main
 from helpers import commit_all, init_repo, write_tree
 
 
@@ -60,7 +60,7 @@ def test_cli_bad_base_exit_2(tmp_path, capsys):
     write_tree(repo, SAME)
     commit_all(repo, "c")
     assert main(["diff", "--base", "nope", str(repo)]) == 2
-    assert "agentgate: error:" in capsys.readouterr().err
+    assert "wormgate: error:" in capsys.readouterr().err
 
 
 def test_cli_diff_outside_repo_exit_2(tmp_path):
@@ -113,28 +113,28 @@ def test_cli_baseline_update_refuses_symlink(tmp_path, capsys):
     target = tmp_path / "elsewhere"
     target.mkdir()
     try:
-        os.symlink(target, tmp_path / ".agentgate", target_is_directory=True)
+        os.symlink(target, tmp_path / ".wormgate", target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
     assert main(["baseline", "update", str(tmp_path)]) == 2
-    assert "agentgate: error:" in capsys.readouterr().err
+    assert "wormgate: error:" in capsys.readouterr().err
     assert list(target.iterdir()) == []
 
 
 def test_cli_baseline_update_refuses_symlink_mocked(tmp_path, monkeypatch, capsys):
     write_tree(tmp_path, SAME)
-    monkeypatch.setattr(os.path, "islink", lambda p: str(p).endswith(".agentgate"))
+    monkeypatch.setattr(os.path, "islink", lambda p: str(p).endswith(".wormgate"))
     assert main(["baseline", "update", str(tmp_path)]) == 2
     assert "symlink" in capsys.readouterr().err
-    assert not (tmp_path / ".agentgate").exists()
+    assert not (tmp_path / ".wormgate").exists()
 
 
 def test_cli_baseline_update_skips_parse_and_limit(tmp_path, capsys):
     write_tree(tmp_path, {**SAME, ".vscode/tasks.json": "{bad"})
     assert main(["baseline", "update", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "skipped 1" in out and "AG-PARSE" in out
-    assert "AG-PARSE" not in (tmp_path / BASELINE_PATH).read_text(encoding="utf-8")
+    assert "skipped 1" in out and "WG-PARSE" in out
+    assert "WG-PARSE" not in (tmp_path / BASELINE_PATH).read_text(encoding="utf-8")
     assert main(["scan", str(tmp_path)]) == 1
 
 
@@ -164,7 +164,7 @@ def test_cli_path_must_be_existing_directory(tmp_path, capsys, argv):
     argv = [a.format(nope=tmp_path / "nope", file=f) for a in argv]
     assert main(argv) == 2
     captured = capsys.readouterr()
-    assert "agentgate: error:" in captured.err and "no findings" not in captured.out
+    assert "wormgate: error:" in captured.err and "no findings" not in captured.out
     assert not (tmp_path / "nope").exists()
 
 
@@ -175,4 +175,4 @@ def test_cli_path_must_be_existing_directory(tmp_path, capsys, argv):
 def test_cli_unwritable_output_exit_2(tmp_path, capsys, opt):
     repo = write_tree(tmp_path / "r", SAME)
     assert main(["scan", str(repo), opt, str(tmp_path / "missing-dir" / "out.txt")]) == 2
-    assert "agentgate: error:" in capsys.readouterr().err
+    assert "wormgate: error:" in capsys.readouterr().err

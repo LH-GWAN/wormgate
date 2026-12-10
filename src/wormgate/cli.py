@@ -1,4 +1,4 @@
-"""agentgate command line. `--format/--output/--sarif/--fail-on` apply to scan and diff only."""
+"""wormgate command line. `--format/--output/--sarif/--fail-on` apply to scan and diff only."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ def _write_file(path: str, text: str) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="agentgate")
+    p = argparse.ArgumentParser(prog="wormgate")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     out = argparse.ArgumentParser(add_help=False)
@@ -74,7 +74,7 @@ def _emit(findings: list[Finding], args: argparse.Namespace) -> int:
 
 def _baseline_update(args: argparse.Namespace) -> int:
     root = Path(args.path)
-    adir = root / ".agentgate"
+    adir = root / ".wormgate"
     target = root / BASELINE_PATH
     for p in (adir, target):
         if os.path.islink(p):
@@ -91,9 +91,9 @@ def _baseline_update(args: argparse.Namespace) -> int:
         fh.write(text if text.endswith("\n") else text + "\n")
     n = len({f.fingerprint for f in findings if f.rule not in UNSUPPRESSIBLE})
     skipped = len({f.fingerprint for f in findings if f.rule in UNSUPPRESSIBLE})
-    msg = f"agentgate: wrote {n} suppressions to {BASELINE_PATH}"
+    msg = f"wormgate: wrote {n} suppressions to {BASELINE_PATH}"
     if skipped:
-        msg += f"; skipped {skipped} AG-PARSE/AG-LIMIT findings (never suppressible; fix the files instead)"
+        msg += f"; skipped {skipped} WG-PARSE/WG-LIMIT findings (never suppressible; fix the files instead)"
     print(msg)
     return 0
 
@@ -117,5 +117,5 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(findings, args)
     except (GitError, ParseError, OSError) as e:
         # OSError: e.g. --output/--sarif cannot be written
-        print(f"agentgate: error: {e}", file=sys.stderr)
+        print(f"wormgate: error: {e}", file=sys.stderr)
         return 2

@@ -5,11 +5,11 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from agentgate.command import crossings, flags, join_command
-from agentgate.discover import TOOL_DIRS
-from agentgate.model import Finding, Graph, Link, Node, Severity, fingerprint
-from agentgate.rules.declarative import META as DECL_META
-from agentgate.rules.declarative import RuleMeta, _value_digest
+from wormgate.command import crossings, flags, join_command
+from wormgate.discover import TOOL_DIRS
+from wormgate.model import Finding, Graph, Link, Node, Severity, fingerprint
+from wormgate.rules.declarative import META as DECL_META
+from wormgate.rules.declarative import RuleMeta, _value_digest
 
 _SETTINGS = "https://code.claude.com/docs/en/settings"
 _TRUSTFALL = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
@@ -63,7 +63,7 @@ class Iocs:
 
 
 def load_iocs() -> Iocs:
-    text = resources.files("agentgate.data").joinpath("iocs.toml").read_text(encoding="utf-8")
+    text = resources.files("wormgate.data").joinpath("iocs.toml").read_text(encoding="utf-8")
     d = tomllib.loads(text)
     return Iocs(
         tuple(d.get("strings", [])),

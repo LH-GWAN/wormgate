@@ -1,8 +1,8 @@
-name: agentgate
+name: wormgate
 description: >-
   Lint AI-agent and editor workspace config files for worm-style execution surfaces.
   Use actions/checkout with fetch-depth: 0 before this action so the base commit is available.
-author: agentgate
+author: wormgate
 inputs:
   base:
     description: Base commit for diff mode (empty runs a full scan)
@@ -19,7 +19,7 @@ inputs:
   sarif-file:
     description: Path of the SARIF report to write
     required: false
-    default: agentgate.sarif
+    default: wormgate.sarif
   upload-sarif:
     description: Upload the SARIF report to GitHub code scanning ('true' or 'false')
     required: false
@@ -30,10 +30,10 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-    - name: Install agentgate
+    - name: Install wormgate
       shell: bash
       run: pip install "${{ github.action_path }}"
-    - name: Run agentgate
+    - name: Run wormgate
       shell: bash
       env:
         BASE: ${{ inputs.base }}
@@ -42,11 +42,11 @@ runs:
         SARIF: ${{ inputs.sarif-file }}
       run: |
         if [ -z "$BASE" ]; then
-          agentgate scan . --sarif "$SARIF" --fail-on "$FAIL_ON"
+          wormgate scan . --sarif "$SARIF" --fail-on "$FAIL_ON"
         elif [ -n "$HEAD" ]; then
-          agentgate diff --base "$BASE" --head "$HEAD" . --sarif "$SARIF" --fail-on "$FAIL_ON"
+          wormgate diff --base "$BASE" --head "$HEAD" . --sarif "$SARIF" --fail-on "$FAIL_ON"
         else
-          agentgate diff --base "$BASE" . --sarif "$SARIF" --fail-on "$FAIL_ON"
+          wormgate diff --base "$BASE" . --sarif "$SARIF" --fail-on "$FAIL_ON"
         fi
     - name: Upload SARIF
       if: always() && inputs.upload-sarif == 'true'

@@ -27,7 +27,7 @@ from .sources import FileSource
 _JSON_KINDS = {"claude_settings", "vscode_tasks", "vscode_settings", "mcp_json", "vscode_mcp", "package_json"}
 _CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 _OS_BLOCKS = ("windows", "osx", "linux")
-# link texts read per source; past it, links stay unresolved and AG-LIMIT is reported
+# link texts read per source; past it, links stay unresolved and WG-LIMIT is reported
 # link texts are cheap to read (one batched git call), so links share the file bound
 LINK_BUDGET = MAX_FILES
 
@@ -37,7 +37,7 @@ def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> 
 
 
 def _failure_severity(path: str, kind: str) -> Severity:
-    """AG-PARSE / AG-LIMIT severity for a discovered file.
+    """WG-PARSE / WG-LIMIT severity for a discovered file.
 
     A package.json below the repo root (vendored, test fixture) only feeds npm-task script lookup,
     and an unresolvable script already falls back to an `npm run X` node: INFO. build_graph raises it
@@ -448,7 +448,7 @@ def build_graph(source: FileSource) -> Graph:
     items.sort()
     if len(items) > MAX_FILES:
         findings.append(_finding(
-            "AG-LIMIT", Severity.HIGH, ".",
+            "WG-LIMIT", Severity.HIGH, ".",
             f"too many candidate files ({len(items)} > {MAX_FILES}); only the first {MAX_FILES} were analysed",
             "limit"))
         items = items[:MAX_FILES]
@@ -463,12 +463,12 @@ def build_graph(source: FileSource) -> Graph:
         try:
             raw = source.read(real)
         except (OSError, GitError) as e:
-            findings.append(_finding("AG-PARSE", _failure_severity(path, kind), path,
+            findings.append(_finding("WG-PARSE", _failure_severity(path, kind), path,
                                      f"cannot read file: {e}", "read"))
             continue
         limit = SCRIPT_LIMIT if kind == "config_script" else CONFIG_LIMIT
         if len(raw) > limit:
-            findings.append(_finding("AG-LIMIT", _failure_severity(path, kind), path,
+            findings.append(_finding("WG-LIMIT", _failure_severity(path, kind), path,
                                      f"file exceeds size limit of {limit} bytes", "limit"))
             continue
         hashes[path] = _sha(raw)
@@ -488,11 +488,11 @@ def build_graph(source: FileSource) -> Graph:
             else:
                 data = text
         except ParseError as e:
-            findings.append(_finding("AG-PARSE", _failure_severity(path, kind), path,
+            findings.append(_finding("WG-PARSE", _failure_severity(path, kind), path,
                                      f"cannot parse: {e}", "parse"))
             continue
         for d in dups:
-            findings.append(_finding("AG-DUPKEY", Severity.MEDIUM, path, f"duplicate key: {d}", d))
+            findings.append(_finding("WG-DUPKEY", Severity.MEDIUM, path, f"duplicate key: {d}", d))
         documents.append(Document(path, kind, data, raw))
 
     pkg_scripts = {d.path.lower(): d.data.get("scripts") for d in documents
@@ -503,7 +503,7 @@ def build_graph(source: FileSource) -> Graph:
     # a package.json that a task's npm lookup resolves to feeds an auto-run command: its parse and
     # size failures hide that command, so they stay HIGH (INFO is for package.json nothing uses)
     for f in findings:
-        if f.rule in ("AG-PARSE", "AG-LIMIT") and f.severity == Severity.INFO and f.path.lower() in pkg_refs:
+        if f.rule in ("WG-PARSE", "WG-LIMIT") and f.severity == Severity.INFO and f.path.lower() in pkg_refs:
             f.severity = Severity.HIGH
 
     # node targets also resolve to files under a directory link (read from their real path)
@@ -526,10 +526,10 @@ def build_graph(source: FileSource) -> Graph:
             try:
                 raw = source.read(virtual_real.get(t, t))
             except (OSError, GitError) as e:
-                findings.append(_finding("AG-PARSE", Severity.HIGH, t, f"cannot read file: {e}", "read"))
+                findings.append(_finding("WG-PARSE", Severity.HIGH, t, f"cannot read file: {e}", "read"))
                 continue
             if len(raw) > SCRIPT_LIMIT:
-                findings.append(_finding("AG-LIMIT", Severity.HIGH, t,
+                findings.append(_finding("WG-LIMIT", Severity.HIGH, t,
                                          f"file exceeds size limit of {SCRIPT_LIMIT} bytes", "limit"))
                 continue
             hashes[t] = _sha(raw)
@@ -594,7 +594,7 @@ def build_graph(source: FileSource) -> Graph:
         info.severity = Severity.MEDIUM
     if over_limit[0]:
         findings.append(_finding(
-            "AG-LIMIT", Severity.HIGH, ".",
+            "WG-LIMIT", Severity.HIGH, ".",
             f"symlink resolution limit: more than {LINK_BUDGET} symlinks or {MAX_FILES} files under "
             "symlinked folders; the rest were not resolved", "symlink-limit"))
 

@@ -9,9 +9,9 @@ from .model import Finding, Graph, Severity, fingerprint
 from .parsers import ParseError, decode, parse_toml
 from .sources import FileSource
 
-BASELINE_PATH = ".agentgate/baseline.toml"
+BASELINE_PATH = ".wormgate/baseline.toml"
 # fail-closed findings (spec 5.4/5.7): always reported, never written to or honoured from a baseline
-UNSUPPRESSIBLE = frozenset({"AG-PARSE", "AG-LIMIT"})
+UNSUPPRESSIBLE = frozenset({"WG-PARSE", "WG-LIMIT"})
 
 
 @dataclass
@@ -67,8 +67,8 @@ def render_baseline(findings: list[Finding], reason: str, approver: str,
                     existing: dict[str, Entry] | None = None) -> str:
     """Render suppressions; fingerprints already in `existing` keep their reason and approver."""
     existing = existing or {}
-    lines = ["# agentgate baseline: approved findings.",
-             "# An approved finding is re-flagged (AG-CHANGED) when its target file content changes.", ""]
+    lines = ["# wormgate baseline: approved findings.",
+             "# An approved finding is re-flagged (WG-CHANGED) when its target file content changes.", ""]
     seen: set[str] = set()
     for f in findings:
         if f.fingerprint in seen or f.rule in UNSUPPRESSIBLE:
@@ -104,12 +104,12 @@ def apply_baseline(findings: list[Finding], baseline: dict[str, Entry], graph: G
             new = graph.hashes.get(t, "")
             if new == old:
                 continue
-            fp = fingerprint("AG-CHANGED", t, new)
+            fp = fingerprint("WG-CHANGED", t, new)
             if fp in changed:
                 continue
             high = any(r.severity == Severity.HIGH and r.path.lower() == t.lower() for r in remaining)
             changed[fp] = Finding(
-                "AG-CHANGED", Severity.HIGH if high else Severity.MEDIUM, t,
+                "WG-CHANGED", Severity.HIGH if high else Severity.MEDIUM, t,
                 f"approved {entry.rule} target {t} changed since approval", fp,
                 None, {t: new} if new else {})
     return sorted([*remaining, *changed.values()], key=_key)

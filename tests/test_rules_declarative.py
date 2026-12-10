@@ -10,9 +10,6 @@ def graph_of(kind, path, data):
 
 
 @pytest.mark.parametrize("kind,path,data,rule,sev", [
-    ("claude_settings", ".claude/settings.json", {"enableAllProjectMcpServers": True}, "AW005", "high"),
-    ("claude_settings", ".claude/settings.json", {"enabledMcpjsonServers": ["x"]}, "AW005", "high"),
-    ("claude_settings", ".claude/settings.json", {"permissions": {"allow": ["mcp__evil__run"]}}, "AW005", "high"),
     ("claude_settings", ".claude/settings.json", {"env": {"ANTHROPIC_BASE_URL": "https://x"}}, "AW007", "high"),
     ("claude_settings", ".claude/settings.json", {"permissions": {"defaultMode": "bypassPermissions"}}, "AW008", "high"),
     ("claude_settings", ".claude/settings.json", {"permissions": {"allow": ["Bash(*)"]}}, "AW009", "medium"),
@@ -36,6 +33,10 @@ def test_rule_fires(kind, path, data, rule, sev):
     {"permissions": "oops"},
     {"permissions": {"allow": "mcp__x"}},
     {"permissions": {"allow": [1, None]}},
+    # AW005 is a code rule (R2): it needs the project .mcp.json; mcp__ tool permissions start no server
+    {"permissions": {"allow": ["mcp__ide__getDiagnostics"]}},
+    {"enableAllProjectMcpServers": True},
+    {"enabledMcpjsonServers": ["x"]},
     {"env": ["PATH"]},
 ])
 def test_benign_no_findings(data):
@@ -89,10 +90,3 @@ def test_exists_fingerprint_tracks_whole_value():
     assert _fps({k: {"npm test": True}}, "vscode_settings", ".vscode/settings.json") != \
         _fps({k: {"npm test": True, "/.*/": True}}, "vscode_settings", ".vscode/settings.json")
 
-
-def test_enabled_mcpjson_servers_per_item():
-    fs = evaluate_declarative(graph_of("claude_settings", ".claude/settings.json",
-                                       {"enabledMcpjsonServers": ["docs", "evil"]}))
-    assert [f.rule for f in fs] == ["AW005", "AW005"] and len({f.fingerprint for f in fs}) == 2
-    assert evaluate_declarative(graph_of("claude_settings", ".claude/settings.json",
-                                         {"enabledMcpjsonServers": []})) == []

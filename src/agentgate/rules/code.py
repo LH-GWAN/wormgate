@@ -5,11 +5,11 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from agentgate.command import flags, tool_dir_refs
+from agentgate.command import flags, join_command, tool_dir_refs
 from agentgate.discover import TOOL_DIRS
 from agentgate.model import Finding, Graph, Link, Node, Severity, fingerprint
 from agentgate.rules.declarative import META as DECL_META
-from agentgate.rules.declarative import RuleMeta
+from agentgate.rules.declarative import RuleMeta, _value_digest
 
 _SETTINGS = "https://code.claude.com/docs/en/settings"
 _TRUSTFALL = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
@@ -21,6 +21,7 @@ META: dict[str, RuleMeta] = {m.id: m for m in [
              "https://code.visualstudio.com/docs/copilot/security"),
     RuleMeta("AW003", Severity.HIGH, "Trigger runs a file in another tool's config folder", _WORM),
     RuleMeta("AW004", Severity.HIGH, "Config or target script matches a worm payload indicator", _WORM),
+    RuleMeta("AW005", Severity.HIGH, "Project-controlled MCP servers are trusted automatically", _TRUSTFALL),
     RuleMeta("AW006", Severity.HIGH, "Auto-run command uses inline or download execution", _TRUSTFALL),
     RuleMeta("AW010", Severity.MEDIUM, "Credential helper uses the network", _SETTINGS),
     RuleMeta("AW011", Severity.MEDIUM,
@@ -99,8 +100,65 @@ def _payload_reasons(text: str, hashes: tuple[str | None, ...], iocs: Iocs) -> l
     return reasons
 
 
-def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
+def _project_mcp_servers(graph: Graph, settings_path: str) -> dict[str, dict]:
+    """Servers of the project .mcp.json for a Claude settings file: the repo-root .mcp.json, and for
+    a nested <dir>/.claude/settings.json also <dir>/.mcp.json (its entries take precedence)."""
+    proj = settings_path.rsplit("/", 2)[0] if settings_path.count("/") >= 2 else ""
+    wanted = [".mcp.json"] + ([f"{proj}/.mcp.json".lower()] if proj else [])
+    by_path = {d.path.lower(): d.data for d in graph.documents if d.kind == "mcp_json"}
+    out: dict[str, dict] = {}
+    for p in wanted:
+        data = by_path.get(p)
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            out.update((k, v) for k, v in servers.items() if isinstance(k, str) and isinstance(v, dict))
+    return out
+
+
+def _stdio(entry: dict) -> bool:
+    c = entry.get("command")
+    return isinstance(c, str) and bool(c.strip())
+
+
+def _aw005(graph: Graph) -> list[Finding]:
+    """Settings that trust project MCP servers, reported only when a trusted server launches a command.
+
+    `permissions.allow` entries for `mcp__*` tools only pre-approve calls; they start no server.
+    """
     out: list[Finding] = []
+    for doc in graph.documents:
+        if doc.kind != "claude_settings" or not isinstance(doc.data, dict):
+            continue
+        servers = _project_mcp_servers(graph, doc.path)
+        stdio = {k: v for k, v in servers.items() if _stdio(v)}
+        enabled = doc.data.get("enabledMcpjsonServers")
+        seen: set[str] = set()
+        for name in enabled if isinstance(enabled, list) else []:
+            if not isinstance(name, str) or name in seen or name not in stdio:
+                continue
+            seen.add(name)
+            out.append(_mk("AW005", doc.path,
+                           f"enabledMcpjsonServers trusts project MCP server {name!r}, which runs: "
+                           f"{_cmd_of(stdio[name])}",
+                           f"enabledMcpjsonServers:{name}:{_value_digest(stdio[name])}"))
+        if doc.data.get("enableAllProjectMcpServers") is True and stdio:
+            names = ", ".join(sorted(stdio))
+            out.append(_mk("AW005", doc.path,
+                           f"enableAllProjectMcpServers trusts every project MCP server; .mcp.json servers "
+                           f"that run a command: {names}",
+                           f"enableAllProjectMcpServers:{_value_digest(dict(sorted(stdio.items())))}"))
+    return out
+
+
+def _cmd_of(entry: dict) -> str:
+    args = entry.get("args")
+    if isinstance(args, list):
+        return join_command(entry["command"], [a if isinstance(a, str) else str(a) for a in args])
+    return entry["command"]
+
+
+def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
+    out: list[Finding] = _aw005(graph)
     for n in graph.nodes:
         if n.kind == "trigger" and n.tool == "claude":
             out.append(_node_finding(graph, "AW001", n, f"{n.event} hook runs: {n.command}"))

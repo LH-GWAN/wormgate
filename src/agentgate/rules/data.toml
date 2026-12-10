@@ -1,36 +1,5 @@
 # Declarative rules evaluated over Graph.documents.
-[[rule]]
-id = "AW005"
-severity = "high"
-title = "Project-controlled MCP servers are trusted automatically"
-message = "Settings auto-trust or pre-approve project MCP servers."
-help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
-kinds = ["claude_settings"]
-key = "enableAllProjectMcpServers"
-match = "true"
-
-[[rule]]
-id = "AW005"
-severity = "high"
-title = "Project-controlled MCP servers are trusted automatically"
-message = "Settings auto-trust or pre-approve project MCP servers."
-help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
-kinds = ["claude_settings"]
-key = "enabledMcpjsonServers"
-match = "item_regex"
-value = '.'
-
-[[rule]]
-id = "AW005"
-severity = "high"
-title = "Project-controlled MCP servers are trusted automatically"
-message = "Settings auto-trust or pre-approve project MCP servers."
-help_uri = "https://adversa.ai/blog/trustfall-coding-agent-security-flaw-rce-claude-cursor-gemini-cli-copilot/"
-kinds = ["claude_settings"]
-key = "permissions.allow"
-match = "item_regex"
-value = '^mcp__'
-
+# AW005 (project MCP server trust) is a code rule: it needs the project .mcp.json.
 [[rule]]
 id = "AW007"
 severity = "high"

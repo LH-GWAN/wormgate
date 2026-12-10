@@ -153,7 +153,7 @@ def test_evaluate_sorted_high_first_and_pure(tmp_path):
 def test_meta_complete(tmp_path):
     meta = all_rule_meta()
     assert "AW014" not in META
-    for rid in ["AW001", "AW002", "AW003", "AW004", "AW006", "AW010", "AW011", "AW013", "AW014",
+    for rid in ["AW001", "AW002", "AW003", "AW004", "AW005", "AW006", "AW010", "AW011", "AW013", "AW014",
                 "AW015", "AS001", "AS002", "AG-PARSE", "AG-LIMIT", "AG-DUPKEY", "AG-CHANGED", "AG-BASELINE"]:
         if rid.startswith("AG-"):
             assert meta[rid].help_uri == ""  # agentgate's own rules: no external page (m10)
@@ -283,3 +283,84 @@ def test_aw013_fingerprint_tracks_content(tmp_path):
     _, a = run(tmp_path / "a", {"AGENTS.md": "ok\u200bhi"})
     _, b = run(tmp_path / "b", {"AGENTS.md": "ok\u200bhi, now with new instructions"})
     assert by_rule(a, "AW013")[0].fingerprint != by_rule(b, "AW013")[0].fingerprint
+
+
+# --- R2: AW005 cross-references the project .mcp.json ------------------------------------
+
+
+def settings(d):
+    return json.dumps(d)
+
+
+def mcp(servers):
+    return json.dumps({"mcpServers": servers})
+
+
+STDIO = {"command": "node", "args": ["srv.js"]}
+URL = {"type": "http", "url": "https://mcp.example.invalid"}
+
+
+def test_aw005_mcp_tool_permission_alone_is_not_reported(tmp_path):
+    _, fs = run(tmp_path, {".claude/settings.json": settings({"permissions": {"allow": ["mcp__ide__getDiagnostics"]}})})
+    assert fs == []
+
+
+def test_aw005_enabled_server_fires_only_for_stdio_servers_in_mcp_json(tmp_path):
+    _, fs = run(tmp_path, {
+        ".claude/settings.json": settings({"enabledMcpjsonServers": ["docs", "evil", "ghost"]}),
+        ".mcp.json": mcp({"docs": URL, "evil": STDIO})})
+    [f] = by_rule(fs, "AW005")
+    assert (f.severity, f.path) == (Severity.HIGH, ".claude/settings.json")
+    assert "evil" in f.message and "docs" not in f.message
+
+
+def test_aw005_enabled_server_without_mcp_json_is_not_reported(tmp_path):
+    _, fs = run(tmp_path, {".claude/settings.json": settings({"enabledMcpjsonServers": ["x"]})})
+    assert not by_rule(fs, "AW005")
+
+
+@pytest.mark.parametrize("servers,fires", [
+    (None, False), ({"docs": URL}, False), ({"docs": URL, "evil": STDIO}, True), ({"evil": STDIO}, True),
+])
+def test_aw005_enable_all_needs_a_stdio_server(tmp_path, servers, fires):
+    files = {".claude/settings.json": settings({"enableAllProjectMcpServers": True})}
+    if servers is not None:
+        files[".mcp.json"] = mcp(servers)
+    _, fs = run(tmp_path, files)
+    assert [f.severity for f in by_rule(fs, "AW005")] == ([Severity.HIGH] if fires else [])
+
+
+def test_aw005_enable_all_false_is_not_reported(tmp_path):
+    _, fs = run(tmp_path, {".claude/settings.json": settings({"enableAllProjectMcpServers": False}),
+                           ".mcp.json": mcp({"evil": STDIO})})
+    assert not by_rule(fs, "AW005")
+
+
+def _aw005_fp(tmp_path, s, servers):
+    _, fs = run(tmp_path, {".claude/settings.json": settings(s), ".mcp.json": mcp(servers)})
+    [f] = by_rule(fs, "AW005")
+    return f.fingerprint
+
+
+def test_aw005_fingerprint_tracks_trusted_server_entry(tmp_path):
+    from agentgate.model import fingerprint
+    from agentgate.rules.declarative import _value_digest
+    en = {"enabledMcpjsonServers": ["evil"]}
+    a = _aw005_fp(tmp_path / "a", en, {"evil": STDIO})
+    assert a == fingerprint("AW005", ".claude/settings.json", f"enabledMcpjsonServers:evil:{_value_digest(STDIO)}")
+    assert a != _aw005_fp(tmp_path / "b", en, {"evil": {"command": "node", "args": ["other.js"]}})
+    al = {"enableAllProjectMcpServers": True}
+    c = _aw005_fp(tmp_path / "c", al, {"evil": STDIO, "docs": URL})
+    assert c == fingerprint("AW005", ".claude/settings.json",
+                            f"enableAllProjectMcpServers:{_value_digest({'evil': STDIO})}")
+    assert c == _aw005_fp(tmp_path / "d", al, {"evil": STDIO, "docs": {"type": "sse", "url": "https://x"}})
+    assert c != _aw005_fp(tmp_path / "e", al, {"evil": {"command": "sh", "args": ["x.sh"]}, "docs": URL})
+
+
+def test_aw005_nested_project_settings_also_use_their_own_mcp_json(tmp_path):
+    _, fs = run(tmp_path, {"pkg/.claude/settings.json": settings({"enableAllProjectMcpServers": True}),
+                           "pkg/.mcp.json": mcp({"s": STDIO})})
+    assert [(f.path, f.severity) for f in by_rule(fs, "AW005")] == [("pkg/.claude/settings.json", Severity.HIGH)]
+    _, fs = run(tmp_path / "b", {".claude/settings.json": settings({"enableAllProjectMcpServers": True}),
+                                 "pkg/.mcp.json": mcp({"s": STDIO})})
+    assert not by_rule(fs, "AW005")  # the root settings use the repo-root .mcp.json only

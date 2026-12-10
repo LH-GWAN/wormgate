@@ -36,6 +36,15 @@ def _finding(rule: str, sev: Severity, path: str, message: str, detail: str) -> 
     return Finding(rule, sev, path, message, fingerprint(rule, path, detail))
 
 
+def _failure_severity(path: str, kind: str) -> Severity:
+    """AG-PARSE / AG-LIMIT severity for a discovered file.
+
+    A package.json below the repo root (vendored, test fixture) only feeds npm-task script lookup,
+    and an unresolvable script already falls back to an `npm run X` node, so nothing is hidden: INFO.
+    """
+    return Severity.INFO if kind == "package_json" and "/" in path else Severity.HIGH
+
+
 def _sha(raw: bytes) -> str:
     """Content hash used for change detection: CRLF-normalized so checkouts with autocrlf agree."""
     return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
@@ -406,11 +415,12 @@ def build_graph(source: FileSource) -> Graph:
         try:
             raw = source.read(real)
         except (OSError, GitError) as e:
-            findings.append(_finding("AG-PARSE", Severity.HIGH, path, f"cannot read file: {e}", "read"))
+            findings.append(_finding("AG-PARSE", _failure_severity(path, kind), path,
+                                     f"cannot read file: {e}", "read"))
             continue
         limit = SCRIPT_LIMIT if kind == "config_script" else CONFIG_LIMIT
         if len(raw) > limit:
-            findings.append(_finding("AG-LIMIT", Severity.HIGH, path,
+            findings.append(_finding("AG-LIMIT", _failure_severity(path, kind), path,
                                      f"file exceeds size limit of {limit} bytes", "limit"))
             continue
         hashes[path] = _sha(raw)
@@ -430,7 +440,8 @@ def build_graph(source: FileSource) -> Graph:
             else:
                 data = text
         except ParseError as e:
-            findings.append(_finding("AG-PARSE", Severity.HIGH, path, f"cannot parse: {e}", "parse"))
+            findings.append(_finding("AG-PARSE", _failure_severity(path, kind), path,
+                                     f"cannot parse: {e}", "parse"))
             continue
         for d in dups:
             findings.append(_finding("AG-DUPKEY", Severity.MEDIUM, path, f"duplicate key: {d}", d))

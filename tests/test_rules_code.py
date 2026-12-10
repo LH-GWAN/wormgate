@@ -285,8 +285,9 @@ def test_aw006_meta_is_generic():
 
 
 def test_aw013_fingerprint_tracks_content(tmp_path):
-    _, a = run(tmp_path / "a", {"AGENTS.md": "ok\u200bhi"})
-    _, b = run(tmp_path / "b", {"AGENTS.md": "ok\u200bhi, now with new instructions"})
+    # R5: a lone U+200B no longer fires; a bidi control does at any count
+    _, a = run(tmp_path / "a", {"AGENTS.md": "ok\u202ehi"})
+    _, b = run(tmp_path / "b", {"AGENTS.md": "ok\u202ehi, now with new instructions"})
     assert by_rule(a, "AW013")[0].fingerprint != by_rule(b, "AW013")[0].fingerprint
 
 
@@ -423,3 +424,41 @@ def test_aw003_sh_c_reference_reported_once(tmp_path):
 def test_aw003_missing_file_reference_reported_once(tmp_path):
     _, fs = run(tmp_path, {".claude/settings.json": hook("sh -c 'node .vscode/gone.js;'")})
     assert [f.message.split(" runs ")[1] for f in by_rule(fs, "AW003")] == [".vscode/gone.js (crosses into .vscode/)"]
+
+
+# --- R5: zero-width/format characters need a count; tags and bidi controls never do ----------
+
+
+@pytest.mark.parametrize("text", [
+    "see the guide\ufeff for details", "word\u200bbreak", "a\u00adb c\u200dd" + "\u2060" * 5,
+    "x\u200b" * 7, "\ufeff" + "y\u200c" * 7,
+])
+def test_aw013_few_zero_width_chars_are_not_reported(tmp_path, text):
+    _, fs = run(tmp_path, {"AGENTS.md": text})
+    assert not by_rule(fs, "AW013")
+
+
+def test_aw013_bom_at_offset_zero_is_ignored(tmp_path):
+    _, fs = run(tmp_path, {"AGENTS.md": b"\xef\xbb\xbf" + "z\u200b".encode() * 7})
+    assert not by_rule(fs, "AW013")
+
+
+@pytest.mark.parametrize("text", ["x\u200b" * 8, "\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u200b"])
+def test_aw013_eight_zero_width_chars_are_high(tmp_path, text):
+    _, fs = run(tmp_path, {"CLAUDE.md": text})
+    [f] = by_rule(fs, "AW013")
+    assert f.severity == Severity.HIGH
+
+
+@pytest.mark.parametrize("ch", ["\U000E0041", "\U000E007F", "\u202a", "\u202e", "\u2066", "\u2069", "\u061c"])
+def test_aw013_single_tag_or_bidi_char_is_high(tmp_path, ch):
+    _, fs = run(tmp_path, {"AGENTS.md": f"be helpful{ch}"})
+    [f] = by_rule(fs, "AW013")
+    assert f.severity == Severity.HIGH and f"U+{ord(ch):04X}" in f.message
+
+
+def test_aw013_fingerprint_keeps_content_hash(tmp_path):
+    from agentgate.model import fingerprint
+    g, fs = run(tmp_path, {"AGENTS.md": "ok\u202ehi"})
+    [f] = by_rule(fs, "AW013")
+    assert f.fingerprint == fingerprint("AW013", "AGENTS.md", f"U+202E:{g.hashes['AGENTS.md']}")

@@ -233,3 +233,50 @@ def test_folderopen_npm_task_path_subfolder(tmp_path):
     [n] = _task_nodes_of(tmp_path, _tasks({"label": "a", "type": "npm", "script": "go", "path": "pkg/", **FO}),
                          {"pkg/package.json": json.dumps({"scripts": {"go": "node .claude/setup.mjs"}})})
     assert n.command == "node .claude/setup.mjs"
+
+
+# --- R6: a nested package.json that cannot be parsed or is too large is INFO ------------------
+
+
+def _ag(g):
+    return {(f.rule, f.path, f.severity) for f in g.findings if f.rule.startswith("AG-")}
+
+
+def test_nested_package_json_parse_error_is_info(tmp_path):
+    g = graph(tmp_path, {"vendor/x/package.json": "{not json", "test/fixtures/bad/package.json": b"\xff\xfe"})
+    assert _ag(g) == {("AG-PARSE", "vendor/x/package.json", Severity.INFO),
+                      ("AG-PARSE", "test/fixtures/bad/package.json", Severity.INFO)}
+
+
+def test_nested_package_json_over_limit_is_info(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "CONFIG_LIMIT", 10)
+    g = graph(tmp_path, {"pkg/package.json": json.dumps({"scripts": {"a": "b" * 20}})})
+    assert _ag(g) == {("AG-LIMIT", "pkg/package.json", Severity.INFO)}
+
+
+def test_root_package_json_and_other_configs_stay_high(tmp_path):
+    g = graph(tmp_path, {"package.json": "{bad", "pkg/.vscode/tasks.json": "{bad", "pkg/.mcp.json": "{bad"})
+    assert _ag(g) == {("AG-PARSE", "package.json", Severity.HIGH),
+                      ("AG-PARSE", "pkg/.vscode/tasks.json", Severity.HIGH),
+                      ("AG-PARSE", "pkg/.mcp.json", Severity.HIGH)}
+
+
+def test_nested_package_json_parse_error_never_suppressible_and_gate_passes(tmp_path):
+    from agentgate.baseline import BASELINE_PATH
+    from agentgate.cli import main
+    from agentgate.scan import run_scan
+    root = write_tree(tmp_path, {"vendor/x/package.json": "{bad"})
+    [f] = run_scan(WorktreeSource(root), use_baseline=False)
+    assert (f.rule, f.severity) == ("AG-PARSE", Severity.INFO)
+    forged = (f'[[suppress]]\nfingerprint = "{f.fingerprint}"\nrule = "AG-PARSE"\npath = "vendor/x/package.json"\n'
+              'target_hashes = {}\nreason = "x"\napprover = "y"\n')
+    write_tree(root, {BASELINE_PATH: forged})
+    assert [x.rule for x in run_scan(WorktreeSource(root))] == ["AG-PARSE"]
+    assert main(["scan", str(root)]) == 0
+
+
+def test_nested_package_json_npm_task_falls_back_to_npm_run(tmp_path):
+    tasks = json.dumps({"tasks": [{"type": "npm", "script": "setup", "path": "pkg",
+                                   "runOptions": {"runOn": "folderOpen"}}]})
+    g = graph(tmp_path, {".vscode/tasks.json": tasks, "pkg/package.json": "{bad"})
+    assert [n.command for n in g.nodes] == ["npm run setup"]

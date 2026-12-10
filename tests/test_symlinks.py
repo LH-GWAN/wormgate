@@ -181,11 +181,12 @@ def test_claude_md_link_to_agents_md_is_medium_and_passes_gate():
 
 
 def test_claude_md_link_hidden_unicode_scanned_through_link():
-    src = TextLinkSource({"AGENTS.md": "be nice\u200b\n"}, links={"CLAUDE.md": "AGENTS.md"})
+    # R5: a bidi control fires at any count (a lone U+200B no longer does)
+    src = TextLinkSource({"AGENTS.md": "be nice\u202e\n"}, links={"CLAUDE.md": "AGENTS.md"})
     g = build_graph(src)
     [doc] = [d for d in g.documents if d.path == "CLAUDE.md"]
-    assert doc.kind == "instruction" and doc.data == "be nice\u200b\n"
-    assert g.hashes["CLAUDE.md"] == _sha("be nice\u200b\n")
+    assert doc.kind == "instruction" and doc.data == "be nice\u202e\n"
+    assert g.hashes["CLAUDE.md"] == _sha("be nice\u202e\n")
     assert "CLAUDE.md" in {f.path for f in evaluate(g) if f.rule == "AW013"}
 
 

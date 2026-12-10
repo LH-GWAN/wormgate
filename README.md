@@ -115,6 +115,14 @@ The hook runs `agentgate diff --base HEAD --index` and checks only the staged ch
 | AW002 | info | VS Code task runs on folder open | [link](https://code.visualstudio.com/docs/copilot/security) |
 | G001 | info | Commit matches worm-authored commit pattern | [link](https://thehackernews.com/2026/08/keyv-linked-npm-worm-poisons-hundreds.html) |
 
+Some findings differ from their rule's default severity or need more than one file:
+
+- `AW005` fires only for a server that the project `.mcp.json` defines with a `command` (a stdio server). `permissions.allow` entries for `mcp__*` tools are not reported.
+- `AW006` is medium when the command only runs inline code (`sh -c`, `node -e`) and does not download or decode it.
+- `AW011` is high for a symlink that cannot be resolved inside the repository, a symlink that a hook or task runs, and a submodule. A resolved symlink stays medium; its target is scanned under the link path.
+- `AW013` fires on tag characters and bidi controls at any count, and on zero-width or format characters only when a file has 8 or more of them. A leading BOM is ignored.
+- `AG-PARSE` and `AG-LIMIT` are info for a `package.json` below the repository root.
+
 ## Safety principles
 
 - It never executes code from the scanned repository, and never runs the commands it finds in config files.

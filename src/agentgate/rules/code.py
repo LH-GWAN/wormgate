@@ -94,9 +94,28 @@ def _node_finding(graph: Graph, rule: str, node: Node, message: str, detail: str
     return f
 
 
-def _hidden(cp: int) -> bool:
-    return (0x200B <= cp <= 0x200D or cp in (0x2060, 0xFEFF, 0x00AD, 0x061C, 0x180E)
-            or 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069 or 0xE0000 <= cp <= 0xE007F)
+def _always_hidden(cp: int) -> bool:
+    """Tag characters and bidi controls: reported at any count."""
+    return 0xE0000 <= cp <= 0xE007F or 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069 or cp == 0x061C
+
+
+def _zero_width(cp: int) -> bool:
+    """Zero-width and format characters: a stray one is common in prose, so they need a count."""
+    return 0x200B <= cp <= 0x200D or cp in (0x2060, 0xFEFF, 0x00AD, 0x180E)
+
+
+_ZERO_WIDTH_MIN = 8
+
+
+def _hidden_chars(text: str) -> list[int]:
+    """Code points AW013 reports, or [] when the file does not qualify."""
+    if text.startswith("\ufeff"):  # a BOM, not hidden text
+        text = text[1:]
+    strong = {ord(c) for c in text if _always_hidden(ord(c))}
+    weak = [ord(c) for c in text if _zero_width(ord(c))]
+    if not strong and len(weak) < _ZERO_WIDTH_MIN:
+        return []
+    return sorted(strong | set(weak))
 
 
 def _cp(cp: int) -> str:
@@ -229,7 +248,7 @@ def evaluate_code(graph: Graph, iocs: Iocs) -> list[Finding]:
         if lower == ".claude/settings.local.json" or lower.endswith("/.claude/settings.local.json"):
             out.append(_mk("AW011", doc.path, "settings.local.json is committed to the repository", doc.path))
         if doc.kind == "instruction" and isinstance(doc.data, str):
-            found = sorted({ord(c) for c in doc.data if _hidden(ord(c))})
+            found = _hidden_chars(doc.data)
             if found:
                 s = ",".join(_cp(c) for c in found)
                 out.append(_mk("AW013", doc.path, f"hidden Unicode characters: {s}",

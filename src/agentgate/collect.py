@@ -8,7 +8,7 @@ import posixpath
 import re
 import shlex
 
-from .command import crossings, join_command, repo_refs
+from .command import crossings, join_command, repo_refs, tool_dir_refs
 from .discover import TOOL_DIRS, classify, discover, in_tool_dir
 from .git import GitError
 from .model import Document, Finding, Graph, Link, Node, Severity, fingerprint
@@ -134,18 +134,30 @@ def _npm_command(script: str, scripts: object) -> str:
     return " && ".join(p for p in parts if isinstance(p, str) and p)
 
 
-def _task_deps(t: dict) -> list[str]:
+def _task_deps(t: dict) -> list[tuple[str, dict | None]]:
+    """(label, npm task identifier or None) for each dependency; the identifier keeps its `path`."""
     d = t.get("dependsOn")
-    out: list[str] = []
+    out: list[tuple[str, dict | None]] = []
     for x in d if isinstance(d, list) else [d]:
         if isinstance(x, str):
-            out.append(x)
+            out.append((x, None))
         elif isinstance(x, dict):
             if isinstance(x.get("label"), str):
-                out.append(x["label"])
+                out.append((x["label"], None))
             elif x.get("type") == "npm" and isinstance(x.get("script"), str):
-                out.append(f"npm: {x['script']}")
+                spec = {"type": "npm", "script": x["script"]}
+                label = f"npm: {x['script']}"
+                if isinstance(x.get("path"), str) and _npm_subdir(x["path"]):
+                    spec["path"] = x["path"]
+                    label += f" - {_npm_subdir(x['path'])}"
+                out.append((label, spec))
     return out
+
+
+def _npm_subdir(sub: str) -> str:
+    """An npm task `path` as a POSIX subfolder: backslashes and a leading ${workspaceFolder}/ removed."""
+    sub = re.sub(r"^\$\{workspaceFolder\}(?:/|$)", "", sub.replace("\\", "/"))
+    return sub.strip("/")
 
 
 def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object],
@@ -160,10 +172,10 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object],
     ws = path.rsplit("/", 2)[0] + "/" if path.count("/") >= 2 else ""
 
     def scripts_for(t: dict) -> object:
-        sub = t.get("path")
+        sub = _npm_subdir(t["path"]) if isinstance(t.get("path"), str) else ""
         rel = ws + "package.json"
-        if isinstance(sub, str) and sub.strip("/"):
-            rel = posixpath.normpath(ws + sub.strip("/") + "/package.json")
+        if sub:
+            rel = posixpath.normpath(ws + sub + "/package.json")
         refs.add(rel.lower())
         return pkg_scripts.get(rel.lower())
 
@@ -205,14 +217,16 @@ def _task_nodes(path: str, data: dict, pkg_scripts: dict[str, object],
         seen: set[str] = set()
         stack = [(d, 1) for d in reversed(_task_deps(t))]
         while stack:
-            label, depth = stack.pop()
+            (label, spec), depth = stack.pop()
             if depth > _DEP_DEPTH or label in seen:
                 continue
             seen.add(label)
             key = f"tasks[{i}].dependsOn:{label}"
             idk = f"{root_id}.dependsOn:{label}"
             idx = by_label.get(label, [])
-            if not idx and label.startswith("npm: "):
+            if not idx and spec is not None:  # npm identifier: that script of that package.json
+                out.append((Node("trigger", "vscode", path, key, command_of(spec), "folderOpen", id_key=idk), ""))
+            elif not idx and label.startswith("npm: "):
                 refs.add((ws + "package.json").lower())
                 c = _npm_command(label[5:], pkg_scripts.get((ws + "package.json").lower()))
                 out.append((Node("trigger", "vscode", path, key, c, "folderOpen", id_key=idk), ""))
@@ -258,9 +272,6 @@ def _nodes_for(path: str, kind: str, data: object, pkg_scripts: dict[str, object
     return [n for n, _ in found]
 
 
-_SCRIPT_LINK_EXTS = (".js", ".mjs", ".cjs", ".ts", ".sh", ".ps1", ".py", ".bat", ".cmd")
-
-
 def _tool_folder(path: str, include_last: bool) -> str:
     """Nearest tool-folder component of a path ("" if none); the last component only for directories."""
     parts = path.lower().split("/")
@@ -268,10 +279,6 @@ def _tool_folder(path: str, include_last: bool) -> str:
         if c in TOOL_DIRS:
             return c
     return ""
-
-
-def _is_script(*paths: str) -> bool:
-    return any(classify(p) == "config_script" or p.lower().endswith(_SCRIPT_LINK_EXTS) for p in paths)
 
 
 def _link_target(link: str, text: str | None) -> str | None:
@@ -526,9 +533,11 @@ def build_graph(source: FileSource) -> Graph:
     real_paths.update((lk.lower(), links[lk].resolved) for lk, k in link_kind.items() if k == "file")
     # a nested link in a mapped directory takes the resolution of its real counterpart, if that
     # resolved and the virtual path is an instruction file or no config kind (config kinds stay HIGH)
+    # Only a file link: a nested directory link stays unresolved (HIGH), as a second hop is never taken.
     for virtual, real_link in nested_real.items():
         ri = links.get(real_link)
-        if ri is None or ri.resolved is None or classify(virtual) not in ("instruction", None):
+        if (ri is None or ri.resolved is None or link_kind.get(real_link) != "file"
+                or classify(virtual) not in ("instruction", None)):
             continue
         ni = links[virtual]
         ni.resolved, ni.target_hashes = ri.resolved, dict(ri.target_hashes)
@@ -537,12 +546,18 @@ def build_graph(source: FileSource) -> Graph:
             real_paths[virtual.lower()] = ri.resolved
 
     targets = {t.lower() for n in final for t in n.targets}
-    crossed: set[str] = set()  # node paths and targets of commands that cross tool folders
+    # paths that keep a link they equal or lie under HIGH: node targets that are not content-scanned
+    # (links, unreadable files), tool-folder references that resolve to nothing, and targets of
+    # commands that cross tool folders. A scanned target that stays in its tool folder does not.
+    hard: set[str] = set()
+    crossed: set[str] = set()  # config files whose commands cross tool folders
     for n in final:
+        hard.update(t.lower() for t in n.targets if t not in hashes or t in symlinks)
+        hard.update(r.lower() for r in tool_dir_refs(n.command, ref_paths) if r.lower() not in ref_paths)
         cr = crossings(n.path, n.command, n.targets, paths, real_paths)
         if cr:
             crossed.add(n.path.lower())
-            crossed.update(cr)
+            hard.update(cr)
 
     def under(link: str, ps: set[str]) -> bool:
         low = link.lower()
@@ -550,18 +565,18 @@ def build_graph(source: FileSource) -> Graph:
 
     # a link whose one-hop in-repo resolution succeeded is AW011 MEDIUM, in tool folders too: its
     # content is analysed under the link path and the outcome is in the fingerprint. HIGH stay:
-    # unresolved links, gitlinks, links that a node target equals or lies under (never followed),
-    # a file link to a script in another tool folder, and a directory link into another tool folder
-    # that a cross-tool command goes through.
+    # unresolved links, gitlinks, a link that a node target is, a link with a `hard` path at or
+    # under it, a file link from one tool folder into another (unless it is an instruction file),
+    # and a directory link into another tool folder that holds a cross-tool config file.
     for link, info in links.items():
-        if info.resolved is None or under(link, targets):
+        if info.resolved is None or link.lower() in targets or under(link, hard):
             continue
-        cross = _tool_folder(link, link_kind.get(link) == "dir")
-        real_folder = _tool_folder(info.resolved, link_kind.get(link) == "dir")
-        if cross and real_folder and real_folder != cross:
-            if link_kind.get(link) == "file" and _is_script(link, info.resolved):
+        is_dir = link_kind.get(link) == "dir"
+        folder, real_folder = _tool_folder(link, is_dir), _tool_folder(info.resolved, is_dir)
+        if folder and real_folder and real_folder != folder:
+            if not is_dir and classify(link) != "instruction":
                 continue
-            if link_kind.get(link) == "dir" and under(link, crossed):
+            if is_dir and under(link, crossed):
                 continue
         info.severity = Severity.MEDIUM
     if over_limit[0]:

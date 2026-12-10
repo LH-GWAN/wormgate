@@ -6,8 +6,13 @@ import re
 import shlex
 
 from .discover import TOOL_DIRS
+from .discover import in_tool_dir as _in_tool_dir
 
 _MAX_DEPTH = 4
+
+# `|` or `|&`, then optionally `sudo `/`env ` and a path prefix (`/usr/bin/`), each bounded by the
+# next whitespace, pipe or separator so a run of pipes cannot make the search quadratic
+_PIPE = r"\|&?[ \t]*(?:(?:[^\s|;&]*/)?(?:sudo|env)[ \t]+)?(?:[^\s|;&]*/)?"
 
 _FLAG_PATTERNS: dict[str, list[str]] = {
     "inline_exec": [
@@ -15,22 +20,34 @@ _FLAG_PATTERNS: dict[str, list[str]] = {
         r"python[0-9.]*\s+-c\b",
         r"\b(sh|bash|zsh)\s+-c\b",
     ],
-    # piped into a shell or interpreter (optionally by path: | /bin/sh), or bash <(curl ...)
+    # piped into a shell or interpreter, or bash <(curl ...). Linear: the optional `sudo`/`env` and
+    # path prefixes stop at the next whitespace, pipe or separator.
     "pipe_shell": [
-        r"\|\s*(\S*/)?(sh|bash|zsh|pwsh|powershell|iex|node|python3?|perl)\b",
+        # a shell reading stdin; not `| bash script.sh` (a script path follows)
+        _PIPE + r"(?:sh|bash|zsh|dash|pwsh|powershell|iex)\b(?![ \t]*[^\s\-;&|)'\"])",
+        # an interpreter reading stdin: nothing, a lone `-`, or a separator follows (`| python3 x.py`,
+        # `| python -m json.tool`, `| perl -pe ...` run a program, not the piped text)
+        _PIPE + r"(?:node|python3?|perl)\b(?=[ \t]*(?:$|-(?:\s|$)|[;&|)]))",
         r"<\(\s*(curl|wget)\b",
     ],
     "decode_exec": [
         r"base64\s+(-d|--decode)",
-        r"(powershell|pwsh)(\.exe)?\s+.*-(e|enc|encodedcommand)\b",
         r"atob\(",
     ],
     "skip_perms": [r"--dangerously-skip-permissions", r"--yolo\b", r"--trust-all-tools"],
-    "network": [r"\b(curl|wget|Invoke-WebRequest|iwr|nc|ncat)\b", r"https?://"],
+    # a fetch tool or API; a bare URL (echo see https://...) is not network use
+    "network": [
+        r"\b(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|nc|ncat)\b",
+        r"\bfetch\(", r"\burlopen\b", r"\brequests\.", r"\bhttps?\.get\b", r"Net\.WebClient",
+    ],
 }
 _FLAG_RES = {
     name: [re.compile(p, re.IGNORECASE) for p in pats] for name, pats in _FLAG_PATTERNS.items()
 }
+# powershell -EncodedCommand: checked from the first `powershell `/`pwsh ` on (one pass, not one
+# `.*` scan per occurrence); a later occurrence cannot match if the first one does not
+_PS_RE = re.compile(r"(?:powershell|pwsh)(?:\.exe)?\s", re.IGNORECASE)
+_PS_ENC_RE = re.compile(r"-(?:e|enc|encodedcommand)\b", re.IGNORECASE)
 
 
 def join_command(command: str, args: list | None) -> str:
@@ -65,26 +82,29 @@ def _clean(tok: str) -> str:
     The whitespace split of `sh -c 'exec node a.js'` yields `a.js'`; without this it would be a
     second, phantom reference next to `a.js`.
     """
+    i, j = 0, len(tok)  # works on indices: linear even for a long run of quotes
+    q = "'\""
     while True:
-        prev = tok
-        tok = _unquote(tok.rstrip(_TRAIL_PUNCT))
-        if tok and tok[-1] in "'\"" and tok[0] != tok[-1]:
-            tok = tok[:-1]
-        if tok and tok[0] in "'\"" and tok[-1] != tok[0]:
-            tok = tok[1:]
-        if tok == prev:
-            return tok
+        prev = (i, j)
+        while j > i and tok[j - 1] in _TRAIL_PUNCT:
+            j -= 1
+        if j - i >= 2 and tok[i] == tok[j - 1] and tok[i] in q:
+            i, j = i + 1, j - 1
+        if j > i and tok[j - 1] in q and tok[i] != tok[j - 1]:
+            j -= 1
+        if j > i and tok[i] in q and tok[j - 1] != tok[i]:
+            i += 1
+        if (i, j) == prev:
+            return tok[i:j]
 
 
-def _candidates(cmd: str, depth: int = 0):
+def _groups(cmd: str, depth: int = 0):
+    """(token, pieces split at shell separators) for every token, recursing into quoted strings."""
     for tok in tokens(cmd) + cmd.split():
         tok = _unquote(tok)
-        yield tok
-        for piece in _SEP_RE.split(tok):
-            if piece and piece != tok:
-                yield piece
+        yield tok, [p for p in _SEP_RE.split(tok) if p and p != tok]
         if depth < _MAX_DEPTH and re.search(r"\s", tok) and tok != cmd:
-            yield from _candidates(tok, depth + 1)
+            yield from _groups(tok, depth + 1)
 
 
 # one leading variable path component: $VAR/, "$VAR"/, ${VAR}/, ${workspaceFolder}/, %VAR%/
@@ -109,22 +129,6 @@ def _variants(norm: str) -> list[str]:
     return [norm, *(norm + e for e in _EXT_FALLBACK)]
 
 
-def _norm_candidates(cmd: str):
-    """(raw, cleaned) normalized forms of each candidate; either may be None (outside the repo).
-
-    The raw form is tried first, so a file literally named `setup.mjs,` still resolves.
-    """
-    for cand in _candidates(cmd):
-        raw, clean = _normalize(cand), _normalize(_clean(cand))
-        if raw is not None or clean is not None:
-            yield raw, clean
-
-
-def _resolve_pair(raw: str | None, clean: str | None, paths: dict[str, str]) -> str | None:
-    return (_resolve(raw, paths) if raw is not None else None) or (
-        _resolve(clean, paths) if clean is not None else None)
-
-
 def _resolve(norm: str, paths: dict[str, str]) -> str | None:
     for v in _variants(norm):
         orig = paths.get(v.lower())
@@ -133,12 +137,49 @@ def _resolve(norm: str, paths: dict[str, str]) -> str | None:
     return None
 
 
+def _top_tool(path: str) -> str:
+    first = path.split("/", 1)[0].lower()
+    return first if first in TOOL_DIRS else ""
+
+
+def _forms(cand: str, paths: dict[str, str] | None) -> tuple[list[tuple[str, bool]], bool]:
+    """Path forms of one candidate as (path, resolved), and whether the raw form named an existing file.
+
+    The raw form is tried first, so a file literally named `setup.mjs,` resolves (and its cleaned
+    form, `setup.mjs`, is not a second reference). If the raw form resolves outside every tool folder
+    but the cleaned form names a tool-folder path, both count: a decoy file named `'.claude/x.sh';`
+    must not hide `.claude/x.sh`. Otherwise the cleaned form (stray quotes and trailing shell
+    punctuation stripped) is used.
+    """
+    raw, clean = _normalize(cand), _normalize(_clean(cand))
+    hit = _resolve(raw, paths) if raw is not None and paths else None
+    if hit is not None:
+        out = [(hit, True)]
+        if clean is not None and clean != raw and not _in_tool_dir(hit) and _top_tool(clean):
+            c = _resolve(clean, paths)
+            out.append((c or clean, c is not None))
+        return out, True
+    if clean is None:
+        return [], False
+    c = _resolve(clean, paths) if paths else None
+    return [(c or clean, c is not None)], False
+
+
+def _ref_forms(cmd: str, paths: dict[str, str] | None):
+    for tok, pieces in _groups(cmd):
+        forms, raw_hit = _forms(tok, paths)
+        yield from forms
+        if raw_hit:  # the token names an existing file: its pieces are parts of that name
+            continue
+        for piece in pieces:
+            yield from _forms(piece, paths)[0]
+
+
 def repo_refs(cmd: str, paths: dict[str, str]) -> list[str]:
     out: list[str] = []
-    for raw, clean in _norm_candidates(cmd):
-        orig = _resolve_pair(raw, clean, paths)
-        if orig is not None and orig not in out:
-            out.append(orig)
+    for ref, resolved in _ref_forms(cmd, paths):
+        if resolved and ref not in out:
+            out.append(ref)
     return out
 
 
@@ -149,15 +190,11 @@ def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
     """
     out: list[str] = []
     seen: set[str] = set()
-    for raw, clean in _norm_candidates(cmd):
-        ref = _resolve_pair(raw, clean, paths) if paths else None
-        if ref is None:
-            # a missing path with a shell separator inside (a.js|cat): its pieces are candidates too
-            if clean is None or _MID_SEP.search(clean):
-                continue
-            ref = clean
-        parts = ref.split("/")
-        if len(parts) < 2 or parts[0].lower() not in TOOL_DIRS:
+    for ref, resolved in _ref_forms(cmd, paths):
+        # a missing path with a shell separator inside (a.js|cat): its pieces are candidates too
+        if not resolved and _MID_SEP.search(ref):
+            continue
+        if "/" not in ref or not _top_tool(ref):
             continue
         if ref.lower() not in seen:
             seen.add(ref.lower())
@@ -166,7 +203,11 @@ def tool_dir_refs(cmd: str, paths: dict[str, str] | None = None) -> list[str]:
 
 
 def flags(cmd: str) -> set[str]:
-    return {name for name, res in _FLAG_RES.items() if any(r.search(cmd) for r in res)}
+    out = {name for name, res in _FLAG_RES.items() if any(r.search(cmd) for r in res)}
+    m = _PS_RE.search(cmd)
+    if m and _PS_ENC_RE.search(cmd, m.end()):
+        out.add("decode_exec")
+    return out
 
 
 def owner_dir(path: str) -> str:
@@ -180,11 +221,6 @@ def owner_dir(path: str) -> str:
         if c in TOOL_DIRS:
             return c
     return ".claude" if parts[-1] == ".mcp.json" else ""
-
-
-def _top_tool(path: str) -> str:
-    first = path.split("/", 1)[0].lower()
-    return first if first in TOOL_DIRS else ""
 
 
 def crossings(path: str, command: str, targets: tuple[str, ...] | list[str], paths: dict[str, str],

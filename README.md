@@ -46,17 +46,19 @@ In the current run, `AW011` is still the main source of false positives: 32 find
 
 ## Install
 
+wormgate is not on PyPI yet. Install it from GitHub:
+
 ```
-uvx wormgate scan .
+uvx --from git+https://github.com/LH-GWAN/wormgate wormgate scan .
 ```
 
 or
 
 ```
-pipx install wormgate
+pipx install git+https://github.com/LH-GWAN/wormgate
 ```
 
-Requires Python 3.11 or newer. There are no runtime dependencies.
+Requires Python 3.11 or newer. There are no runtime dependencies. CI runs the tests on Linux and Windows; macOS (Apple Silicon, Python 3.12 and 3.13) was checked by hand.
 
 ## Usage
 

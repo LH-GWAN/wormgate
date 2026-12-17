@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: OWNER/wormgate@v0
+      - uses: LH-GWAN/wormgate@v0
         with:
           upload-sarif: 'true'
 ```
@@ -101,7 +101,7 @@ jobs:
 
 ```yaml
 repos:
-  - repo: https://github.com/OWNER/wormgate
+  - repo: https://github.com/LH-GWAN/wormgate
     rev: v0.1.0
     hooks:
       - id: wormgate

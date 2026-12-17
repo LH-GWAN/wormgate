@@ -25,3 +25,4 @@ include = ["src/wormgate/**/*.py", "src/wormgate/**/*.toml", "tests", "LICENSE",
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

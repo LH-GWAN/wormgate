@@ -1,11 +1,12 @@
-name: wormgate
-description: >-
-  Lint AI-agent and editor workspace config files for worm-style execution surfaces.
-  Use actions/checkout with fetch-depth: 0 before this action so the base commit is available.
-author: wormgate
+name: wormgate scan
+description: Block PRs that add auto-run hooks, MCP servers or folderOpen tasks to AI-agent and editor config.
+author: LH-GWAN
+branding:
+  icon: shield
+  color: red
 inputs:
   base:
-    description: Base commit for diff mode (empty runs a full scan)
+    description: "Base commit for diff mode (empty runs a full scan). Use actions/checkout with fetch-depth: 0 so it is available."
     required: false
     default: ${{ github.event.pull_request.base.sha }}
   head:

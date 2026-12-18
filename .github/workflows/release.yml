@@ -19,6 +19,8 @@ jobs:
           name: dist
           path: dist/
   publish:
+    # Off until a PyPI trusted publisher exists: set repo variable PYPI_PUBLISH=true.
+    if: vars.PYPI_PUBLISH == 'true'
     needs: build
     runs-on: ubuntu-latest
     environment: pypi

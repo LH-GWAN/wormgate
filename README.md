@@ -4,11 +4,11 @@ A static linter that finds files in a repository which make an AI agent or edito
 
 ## Results
 
-Measured on 2026-12-10 with wormgate 0.1.0, AgentShield `ecc-agentshield@1.6.0` and onopen 0.1.0 (commit `ab3baa3`). The headline wormgate numbers are from commit `14a7229`. The initial run, at commit `4032b40`, is kept for comparison. Each tool ran with its default settings in a container without credentials. Method, queries and the full per-rule breakdown are in [docs/evaluation.md](docs/evaluation.md).
+Measured on 2026-12-10 with wormgate 0.1.0, AgentShield `ecc-agentshield@1.6.0` and onopen 0.1.0 (commit `ab3baa3`). The headline wormgate numbers are from commit `71f5a0a`. The initial run, at commit `da38eb7`, is kept for comparison. Each tool ran with its default settings in a container without credentials. Method, queries and the full per-rule breakdown are in [docs/evaluation.md](docs/evaluation.md).
 
 **Worm fixture detection** (same input to every tool; exit code in brackets)
 
-| Fixture | wormgate 0.1.0 (`14a7229`; same at `4032b40`) | AgentShield 1.6.0 | onopen 0.1.0 |
+| Fixture | wormgate 0.1.0 (`71f5a0a`; same at `da38eb7`) | AgentShield 1.6.0 | onopen 0.1.0 |
 |---|---|---|---|
 | shai_hulud | detected (HIGH, `AW003`) [1] | detected (CRITICAL) [2] | not detected [0] |
 | chaindrop | detected (HIGH, `AW003`, `AW004`) [1] | detected (CRITICAL) [2] | not detected [0] |
@@ -24,8 +24,8 @@ The corpus is 225 public GitHub repositories, cloned on 2026-12-10. They were fo
 
 | Run | Corpus size | Repositories with a HIGH finding | With a MEDIUM or HIGH finding | Scan errors | HIGH findings reviewed |
 |---|---|---|---|---|---|
-| **Current (`14a7229`)** | 225 | **16 (7.1%)** | 93 (41%) | 0 | 37: 1 true positive, 36 false positives |
-| Initial run (`4032b40`) | 225 | 76 (34%) | 101 (45%) | 0 | 581: 1 true positive, 580 false positives |
+| **Current (`71f5a0a`)** | 225 | **16 (7.1%)** | 93 (41%) | 0 | 37: 1 true positive, 36 false positives |
+| Initial run (`da38eb7`) | 225 | 76 (34%) | 101 (45%) | 0 | 581: 1 true positive, 580 false positives |
 
 What changed between the runs:
 

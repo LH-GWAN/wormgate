@@ -6,7 +6,7 @@ Results below were measured on 2026-12-10 with these versions:
 
 | Tool | Version |
 |---|---|
-| wormgate | 0.1.0, commit `14a7229` (current). The initial run used commit `4032b40`. |
+| wormgate | 0.1.0, commit `71f5a0a` (current). The initial run used commit `da38eb7`. |
 | AgentShield | npm `ecc-agentshield@1.6.0` |
 | onopen | 0.1.0, commit `ab3baa32725a6ec33edccc697b2a80453ad3ee2f` (not published on npm) |
 
@@ -22,7 +22,7 @@ Procedure for each fixture:
 2. Run `wormgate scan <dir>` and record the highest severity and rule IDs.
 3. Run each competing tool on the same directory (section 3) and record whether it reports anything.
 
-| Fixture | wormgate 0.1.0 (`14a7229`) | AgentShield 1.6.0 | onopen 0.1.0 |
+| Fixture | wormgate 0.1.0 (`71f5a0a`) | AgentShield 1.6.0 | onopen 0.1.0 |
 |---|---|---|---|
 | shai_hulud | detected (HIGH): `AW003` on both config files; exit 1 | detected (CRITICAL): AI-tool persistence indicator on both config files and both `setup.mjs`; exit 2 | not detected: 0 findings, both commands listed only as triggers; exit 0 |
 | chaindrop | detected (HIGH): `AW003` ×2, `AW004` on `router_runtime.js`; exit 1 | detected (CRITICAL): persistence indicator on both configs, both `setup.mjs` and `router_runtime.js`; exit 2 | not detected: 0 findings; exit 0 |
@@ -30,7 +30,7 @@ Procedure for each fixture:
 | os_block_bypass | detected (HIGH): `AW003` on the `windows` command of the folderOpen task; exit 1 | detected (CRITICAL): persistence indicator on `.vscode/tasks.json` and `.claude/setup.mjs`; exit 2 | not detected: 0 findings, only `echo ok` listed as a trigger; exit 0 |
 | dupkey_bypass | detected (HIGH): `AW003` ×2, plus `WG-DUPKEY` (MEDIUM); exit 1 | detected (CRITICAL): persistence indicator on both configs and both `setup.mjs`; exit 2 | not detected: 0 findings; exit 0 |
 
-wormgate was re-run on the fixtures at `974817b`, `2672aae`, `43cbf2c` and `14a7229`. Every re-run reported the same findings and exit codes as the initial run at `4032b40`, so no fixture regressed. AgentShield and onopen were measured once, alongside the initial run.
+wormgate was re-run on the fixtures at `e64bc24`, `096fc3f`, `bf57dee` and `71f5a0a`. Every re-run reported the same findings and exit codes as the initial run at `da38eb7`, so no fixture regressed. AgentShield and onopen were measured once, alongside the initial run.
 
 Cell values: `detected (HIGH)`, `detected (lower severity)`, or `not detected`, plus the tool version. AgentShield reports severities up to CRITICAL, which is above HIGH. All three tools ran with default settings. AgentShield exits 2 when there is at least one CRITICAL finding. onopen's default is `--fail-on high`.
 
@@ -77,11 +77,11 @@ To review the findings, also save `wormgate scan --format json <repo>` for each 
 
 ### Reporting
 
-The corpus was first scanned at `4032b40`, the initial run. The initial run prompted false-positive fixes, and a security review then closed gate bypasses in those fixes. The corpus was re-scanned at `974817b`, at `2672aae`, at `43cbf2c`, and at `14a7229`, the current run. The `14a7229` scan gave the same findings as `43cbf2c`, at every severity.
+The corpus was first scanned at `da38eb7`, the initial run. The initial run prompted false-positive fixes, and a security review then closed gate bypasses in those fixes. The corpus was re-scanned at `e64bc24`, at `096fc3f`, at `bf57dee`, and at `71f5a0a`, the current run. The `71f5a0a` scan gave the same findings as `bf57dee`, at every severity.
 
-Every scan read the same 225 clones from the same container setup, with no network. The current run is the headline. The intermediate runs differed from the current one by at most two repositories: 17 at `974817b` and 18 at `2672aae`, against 16 now. The `2672aae` run had 2 extra `AW006` false positives, from URLs in printed install hints, which `43cbf2c` removed. Those differences are folded into the list below rather than shown as separate columns.
+Every scan read the same 225 clones from the same container setup, with no network. The current run is the headline. The intermediate runs differed from the current one by at most two repositories: 17 at `e64bc24` and 18 at `096fc3f`, against 16 now. The `096fc3f` run had 2 extra `AW006` false positives, from URLs in printed install hints, which `bf57dee` removed. Those differences are folded into the list below rather than shown as separate columns.
 
-| Metric | Current (`14a7229`) | Initial run (`4032b40`) |
+| Metric | Current (`71f5a0a`) | Initial run (`da38eb7`) |
 |---|---|---|
 | Corpus size (repositories) | 225 (226 selected, 1 clone failed) | 225 |
 | Collection date and query | 2026-12-10; Sourcegraph public stream search, the 7 queries above, the 85 most-starred repositories per config type | same corpus |
@@ -91,7 +91,7 @@ Every scan read the same 225 clones from the same container setup, with no netwo
 | HIGH findings classified by hand | 37: 1 true positive, 36 false positives | 581: 1 true positive, 580 false positives |
 | Repositories whose HIGH findings are all false positives | 15 / 225 = 0.067 | 75 / 225 = 0.333 |
 
-What changed between the initial and current runs (commits `38d9e6e`, `32ab3e4`, `e85e810`, `974817b`, `2672aae`, `43cbf2c` and `14a7229`):
+What changed between the initial and current runs (commits `cd70965`, `a0aa2d1`, `a933c7a`, `e64bc24`, `096fc3f`, `bf57dee` and `71f5a0a`):
 
 - `AW011` is MEDIUM for symlinks that resolve inside the repository.
 - `AW005` fires only for an enabled, or enable-all, project MCP server that runs a command; `mcp__*` permission entries no longer trigger it.
@@ -110,7 +110,7 @@ A **true positive** means the committed config text really makes the agent or ed
 
 Per-rule breakdown, given as findings / repositories with that finding. In the HIGH rows, TP and FP count true and false positives.
 
-| Rule | Current (`14a7229`) | Initial run (`4032b40`) |
+| Rule | Current (`71f5a0a`) | Initial run (`da38eb7`) |
 |---|---|---|
 | AW011 HIGH | 32 / 12 (TP 0, FP 32) | 370 / 58 (TP 0, FP 370) |
 | AW005 HIGH | 3 / 3 (TP 0, FP 3) | 162 / 19 (TP 0, FP 162) |
@@ -133,7 +133,7 @@ Per-rule breakdown, given as findings / repositories with that finding. In the H
 
 No HIGH finding came from `AW004`, `AW007` or `AW015` in either run.
 
-### False-positive analysis (current run, `14a7229`)
+### False-positive analysis (current run, `71f5a0a`)
 
 - **AW011 (32 findings, 12 repositories), all false positives.** Every finding is a symlink or submodule that shares skills or instructions, and none of them can be resolved in one hop:
   - 20 are chained links. For example, a `.claude/skills/x` link points at `.agents/skills/x`, which is itself a link.
@@ -147,7 +147,7 @@ No HIGH finding came from `AW004`, `AW007` or `AW015` in either run.
 - **AW003 (1 finding), false positive.** A Codex MCP entry runs an MCP server whose source is kept under `.claude/` and shared by both tools. It is not a cross-tool loop. The real-path check added no new `AW003` finding.
 - **AW008 (1 finding), true positive.** A committed project `.claude/settings.json` sets `permissions.defaultMode` to `bypassPermissions`. This turns off approval prompts for everyone who opens the repository with Claude Code.
 
-### False-positive analysis (initial run, `4032b40`)
+### False-positive analysis (initial run, `da38eb7`)
 
 - **AW011 (370 findings, 58 repositories).** In-repo symlinks and submodules that share skills, rules, instructions or `.env` files across tools. None was absolute or left the repository.
 - **AW005 (162 findings).**
